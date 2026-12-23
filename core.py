@@ -1,0 +1,331 @@
+import json,time,subprocess,urllib.parse,threading,queue,webbrowser,os,sys
+from concurrent.futures import ThreadPoolExecutor
+
+
+
+class Slow(Exception): pass
+def get(path,**params):
+    url='https://www.binance.com/bapi/asset/v2/public/asset-service/product/get-products' if path=='products' else 'https://api.binance.com/api/v3/'+path
+    if params:url+='?'+urllib.parse.urlencode(params)
+    p=subprocess.run([os.path.join(os.environ['SystemRoot'],'System32','curl.exe'),'-q','-sS','--max-time','15','--compressed','-w','\n%{http_code}',url],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)
+    data,_,code=p.stdout.rpartition(b'\n')
+    if code in (b'429',b'418'):raise Slow('API sınırı • Taramayı durdurdum')
+    if code!=b'200':raise ValueError('Bağlantı hatası '+code.decode())
+    return json.loads(data)
+
+def ema(a,n):
+    v=sum(a[:n])/n
+    for x in a[n:]:v+=(x-v)*2/(n+1)
+    return v
+
+def analyse(bars):
+    prices=[float(x[4]) for x in bars]
+    diff=[b-a for a,b in zip(prices,prices[1:])]
+    def smooth(d):
+        v=sum(d[:14])/14
+        for x in d[14:]:v=(13*v+x)/14
+        return v
+    u=smooth([max(x,0) for x in diff])
+    d=smooth([max(-x,0) for x in diff])
+    r=100*u/(u+d) if u+d else 50
+    vol=float(bars[-1][7])*20/sum(float(x[7]) for x in bars[-21:-1])
+    fast,slow=ema(prices,9),ema(prices,21)
+    move=100*(prices[-1]/prices[-5]-1)
+    label='Yatay'
+    if prices[-1]>fast>slow and move>0:label='Yükseliş'
+    if prices[-1]<fast<slow and move<0:label='Düşüş'
+    if label=='Yükseliş' and vol>=1.5 and 50<=r<70 and move<=3:label='İzle'
+    return label,move,r,vol,fast,slow
+
+cache={}
+def scan(limit=40):
+    products=get('products',includeEtf='false')['data']
+    supply={x['s']:float(x.get('cs') or 0) for x in products if x.get('q')=='USDT' and x.get('st')=='TRADING' and not any(k in str(x.get('tags')).lower() for k in ('stablecoin','monitoring','leveraged','stock','etf'))}
+    ticks=get('ticker/24hr')
+    pool=[]
+    for x in ticks:
+        s=x['symbol']
+        if not s.endswith('USDT') or s[:-4] in 'USDC FDUSD TUSD USDP DAI USDE USD1 USDS U USDD XUSD RLUSD'.split():continue
+        v=float(x['quoteVolume'])
+        b,a=float(x['bidPrice']),float(x['askPrice'])
+        cap=supply.get(s,0)*float(x['lastPrice'])
+        if not 20e6<=cap<=300e6 or not s.isascii() or not s.isalnum():continue
+        if v>=1e6 and b>0 and 1<=a/b<=1.003 and abs(time.time()-x['closeTime']/1000)<90:
+            pool.append((v,s,float(x['lastPrice']),float(x['priceChangePercent']),100*(a/b-1),x['closeTime'],cap))
+    if not pool:raise ValueError('Güncel fiyat bulunamadı • Sistem saatini kontrol edin')
+    stop=threading.Event()
+    def one(t):
+        v,s,p,ch,spread,ts,cap=t
+        end=ts//900000*900000-1
+        if stop.is_set():return
+        try:
+            bars=cache.get(s,[])
+            if not bars or bars[-1][6]!=end:
+                bars=get('klines',symbol=s,interval='15m',limit=120,endTime=end)
+                if len(bars)<50 or bars[-1][6]!=end:return
+                cache[s]=bars
+            return (s,p,ch,v,spread,*analyse(bars),cap,bars)
+        except Slow:
+            stop.set()
+            raise
+        except Exception:return
+    with ThreadPoolExecutor(5) as ex:
+        rows=list(filter(None,ex.map(one,sorted(pool,reverse=True)[:limit])))
+    if not rows:raise ValueError('Mum verisi alınamadı')
+    return len(pool),rows
+
+def price(x):return f'{x:,.8f}'.rstrip('0').rstrip('.')
+
+
+from decimal import Decimal as D
+import uuid,hashlib,hmac,http.client,ssl
+
+from pathlib import Path
+folder=Path(os.environ['LOCALAPPDATA'])/'AksoyRadar'
+folder.mkdir(exist_ok=True)
+lock=folder/'kontrol.txt'
+def log(msg):
+    with (folder/'islemler.txt').open('a',encoding='utf8') as f:f.write(time.strftime('%Y-%m-%d %H:%M:%S ')+msg+'\n')
+
+def signed(keys,path,method='GET',**kw):
+    ts=get('time')['serverTime']
+    q=urllib.parse.urlencode(dict(**kw,recvWindow=5000,timestamp=ts))
+    q+='&signature='+hmac.new(keys[1].encode(),q.encode(),hashlib.sha256).hexdigest()
+    conn=http.client.HTTPSConnection('api.binance.com',timeout=12,context=ssl.create_default_context())
+    try:
+        route='/sapi/v1/account/apiRestrictions' if path=='permissions' else '/api/v3/'+path
+        conn.request(method,route+('?'+q if method=='GET' else ''),body=q if method=='POST' else None,headers={'X-MBX-APIKEY':keys[0],'Content-Type':'application/x-www-form-urlencoded'})
+        res=conn.getresponse()
+        data=json.loads(res.read())
+        if res.status!=200:raise ValueError('Binance hata kodu '+str(data.get('code')))
+        return data
+    finally:conn.close()
+
+def check(keys):
+    rights=signed(keys,'permissions')
+    if rights.get('enableWithdrawals') is not False or rights.get('enableAlphaWithdrawals'):
+        raise ValueError('API • Çekim izninin kapalı olduğu doğrulanamadı')
+    if not rights.get('ipRestrict'):raise ValueError('API • Güvenilir IP kısıtlaması eksik')
+    if not rights.get('enableReading') or not rights.get('enableSpotAndMarginTrading'):
+        raise ValueError('API • Okuma veya Spot işlem yetkisi eksik')
+    a=signed(keys,'account')
+    free=next((D(b['free']) for b in a['balances'] if b['asset']=='USDT'),D(0))
+    if not a['canTrade']:raise ValueError('Spot işlem izni hesap düzeyinde kapalı.')
+    if free<D('7.51'):raise ValueError(f'API • Bağlandı. Serbest {free:.4f} USDT, gereken 7,51 USDT.')
+    return free
+
+def make_order(row,amount='7.49'):
+    s,p,_,_,spread,label,*_=row
+    if label!='İzle' or spread>0.15:return
+    info=get('exchangeInfo',symbol=s)['symbols'][0]
+    if not (info['status']=='TRADING' and info['isSpotTradingAllowed'] and info['otoAllowed'] and info['ocoAllowed'] and 'STOP_LOSS' in info['orderTypes']):return
+    filters={x['filterType']:x for x in info['filters']}
+    tick=D(filters['PRICE_FILTER']['tickSize'])
+    step=D(filters['LOT_SIZE']['stepSize'])
+    book=get('ticker/bookTicker',symbol=s)
+    buy,bid=D(book['askPrice']),D(book['bidPrice'])
+    if not 0<bid<=buy<=bid*D('1.0015') or abs(float(buy)/p-1)>.003 or abs(float(buy)/float(row[-1][-1][4])-1)>.01:return
+    qty=D(amount)//(buy*step)*step
+    sell=qty*D('.997')//step*step
+    take=buy*D('1.04')//tick*tick
+    stop=buy*D('.98')//tick*tick
+    if qty<=0 or qty*buy>D(amount) or sell<qty*D('.99') or not take>buy>stop>buy*D('.977') or D(book['askQty'])<qty:return
+    if sell<D(filters['LOT_SIZE']['minQty']) or sell*stop<D(filters.get('NOTIONAL',filters.get('MIN_NOTIONAL',{})).get('minNotional','0')):return
+    return dict(symbol=s,listClientOrderId='AR'+uuid.uuid4().hex,workingType='LIMIT',workingSide='BUY',workingTimeInForce='FOK',workingPrice=format(buy,'f'),workingQuantity=format(qty,'f'),pendingSide='SELL',pendingQuantity=format(sell,'f'),pendingAboveType='LIMIT_MAKER',pendingAbovePrice=format(take,'f'),pendingBelowType='STOP_LOSS',pendingBelowStopPrice=format(stop,'f'))
+
+def execute(keys,row,event,amount='7.49'):
+    if not D('6')<=D(amount)<=D('7.49'):raise ValueError('Bütçe aralık dışı')
+    order=make_order(row,amount)
+    if not order:return
+    s=order['symbol']
+    if signed(keys,'openOrders',symbol=s):return
+    check(keys)
+    if event.is_set() or not 0<=time.time()-row[-1][-1][6]/1000<900:return
+    with lock.open('x',encoding='utf8') as f:f.write(json.dumps(order))
+    log('Gönderim '+json.dumps(order))
+    if event.is_set():
+        lock.unlink()
+        return
+    result=signed(keys,'orderList/otoco','POST',**order)
+    ids=[x['orderId'] for x in result['orders']]
+    if len(ids)!=3:raise ValueError('Emir listesi eksik')
+    log(s+' '+str(ids))
+    return s,ids
+
+def status(keys,active):
+    s,ids=active
+    orders=[signed(keys,'order',symbol=s,orderId=i) for i in ids]
+    buy=next(x for x in orders if x['side']=='BUY')
+    sells=[x for x in orders if x['side']=='SELL']
+    if buy['status']=='EXPIRED' and D(buy['executedQty'])==0:return 'Boş'
+    if buy['status']=='FILLED' and len(sells)==2:
+        for x in sells:
+            if x['status']=='FILLED':return 'Hedef' if x['type']=='LIMIT_MAKER' else 'Stop'
+        if all(x['status']=='NEW' for x in sells):return 'Açık'
+    raise ValueError('Çıkış emirlerini hemen kontrol edin')
+
+def trade(keys,event,out,max_orders=2,amount='7.49'):
+    try:
+        if max_orders not in (1,2) or lock.exists():raise ValueError('Önceki emri kontrol edin')
+        free=check(keys)
+        out.put(('trade',f'ETKİN   •   {free:.2f} USDT serbest   •   Sinyal bekleniyor'))
+        count=0
+        last=None
+        while count<max_orders and not event.is_set():
+            _,rows=scan()
+            for row in sorted(rows,key=lambda x:-x[8]):
+                if event.is_set():return
+                if row[0]==last or row[5]!='İzle':continue
+                active=execute(keys,row,event,amount)
+                if not active:continue
+                count+=1
+                last=active[0]
+                out.put(('trade',last+' gönderildi • Çıkışlar doğrulanıyor'))
+                while True:
+                    time.sleep(3)
+                    state=status(keys,active)
+                    if state!='Açık':break
+                    out.put(('trade',last+' • İki satış emri açık • Yeni alım beklemede'))
+                    time.sleep(42)
+                log(last+' '+state)
+                lock.unlink()
+                out.put(('trade',last+' • '+state))
+                if state!='Hedef' or count>=max_orders:return
+                break
+            if event.wait(60):return
+    except Exception as e:
+        msg=str(e) if type(e)==ValueError and str(e).startswith(('API •','Binance hata','Spot işlem','Önceki','Çıkış','Bağlantı')) else 'Bağlantı veya emir hatası'
+        out.put(('error',msg))
+    finally:out.put(('done',''))
+def read_pair(values):
+    import re
+    pair=[]
+    for name,raw in zip(('API Key','Secret Key'),values):
+        value=re.sub(r'[\u200b-\u200f\u2060\ufeff]', '',raw).strip()
+        value=re.sub(r'^'+name.replace(' ',r'\s*')+r'\s*[:=]\s*','',value,flags=re.I)
+        if len(value)>1 and value[0]==value[-1] and value[0] in ('"',"'"):
+            value=value[1:-1].strip()
+        if not value:raise ValueError(name+' boş.')
+        if '*' in value or '•' in value:
+            raise ValueError(name+' maskeli kopyalanmış. Orijinal değeri kullanın.')
+        if len(''.join(value.split()))==64:
+            value=''.join(value.split())
+        if any(c.isspace() for c in value):
+            raise ValueError(name+' içinde boşluk veya satır sonu var.')
+        if not value.isascii() or not value.isalnum():
+            raise ValueError(name+' içinde beklenmeyen karakter var. Etiketsiz kopyalayın.')
+        if len(value)<32:raise ValueError(name+' eksik görünüyor. Tamamını kopyalayın.')
+        if len(value)>64 and len(value)%64==0 and value==value[:64]*(len(value)//64):
+            raise ValueError(name+' birden fazla kez yapıştırılmış.')
+        pair.append(value)
+    if pair[0]==pair[1]:raise ValueError('İki alan aynı. API Key ve Secret Key farklı olmalı.')
+    return tuple(pair)
+
+vault=folder/'binance.dpapi'
+def protect(data, *, decrypt=False):
+    import ctypes as c
+    class Blob(c.Structure):
+        _fields_=[('size',c.c_uint32),('ptr',c.c_void_p)]
+    crypt=c.WinDLL('crypt32',use_last_error=True)
+    free=c.WinDLL('kernel32').LocalFree
+    free.argtypes=[c.c_void_p]
+    free.restype=c.c_void_p
+    fn=crypt.CryptUnprotectData if decrypt else crypt.CryptProtectData
+    fn.argtypes=[c.POINTER(Blob),c.c_void_p,c.c_void_p,c.c_void_p,c.c_void_p,c.c_uint32,c.POINTER(Blob)]
+    fn.restype=c.c_int
+    buf=c.create_string_buffer(data)
+    src=Blob(len(data),c.addressof(buf))
+    dest=Blob()
+    try:
+        if not fn(c.byref(src),None,None,None,None,1,c.byref(dest)):
+            raise c.WinError(c.get_last_error())
+        return c.string_at(dest.ptr,dest.size)
+    finally:
+        c.memset(c.addressof(buf),0,len(buf))
+        if dest.ptr:
+            c.memset(dest.ptr,0,dest.size)
+            free(dest.ptr)
+
+def load_keys(path):
+    data=json.loads(protect(path.read_bytes(),decrypt=True))
+    if not isinstance(data,list) or len(data)!=2 or not all(isinstance(x,str) for x in data):
+        raise ValueError('Kayıt okunamadı')
+    return read_pair(data)
+
+def store_keys(path,keys):
+    temp=path.with_name(uuid.uuid4().hex+'.tmp')
+    try:
+        temp.write_bytes(protect(json.dumps(keys).encode()))
+        if load_keys(temp)!=tuple(keys):raise ValueError('Kayıt doğrulanamadı')
+        temp.replace(path)
+    finally:temp.unlink(missing_ok=True)
+
+def legacy():
+    try:
+        raw=subprocess.check_output([os.path.join(os.environ['SystemRoot'],'System32','tasklist.exe'),'/FO','CSV','/NH','/FI','IMAGENAME eq AksoyRadar*'],timeout=5,creationflags=subprocess.CREATE_NO_WINDOW)
+        return any(b'"AksoyRadar'+v+b'.exe"' in raw for v in [b'',b'-1.1',b'-1.2',b'-1.3',b'-1.4',b'-1.5'])
+    except Exception:return True
+
+"""AksoyRadar • salt okunur Spot hareket ekranı."""
+import json, os, queue, subprocess, threading, time, urllib.parse
+from collections import deque
+
+
+
+class Limit(Exception): pass
+def public(path, **args):
+    url='https://api.binance.com/api/v3/'+path
+    if args:url+='?'+urllib.parse.urlencode(args)
+    result=subprocess.run([os.path.join(os.environ['SystemRoot'],'System32','curl.exe'),'-q','-sS','--compressed','--max-time','12','-w','\n%{http_code}',url],capture_output=True,timeout=17,creationflags=subprocess.CREATE_NO_WINDOW)
+    body,_,code=result.stdout.rpartition(b'\n')
+    if code in (b'418',b'429'):raise Limit()
+    if code!=b'200':raise ValueError()
+    return json.loads(body)
+
+class Pulse:
+    def __init__(self):
+        self.snap=deque(maxlen=7)
+        self.pairs={}
+        self.updated=0
+    def fetch(self):
+        if time.time()-self.updated>900:
+            data=public('exchangeInfo',permissions='SPOT',symbolStatus='TRADING',showPermissionSets='false')
+            pairs={x['symbol']:x['quoteAsset'] for x in data['symbols'] if x.get('isSpotTradingAllowed') and x.get('status')=='TRADING'}
+            if not pairs:raise ValueError()
+            self.pairs=pairs
+            self.updated=time.time()
+        ticks=public('ticker/24hr')
+        prices={t['symbol']:float(t['priceChangePercent']) for t in ticks}
+        return [( *x,prices[x[0]]) for x in self.measure(ticks,time.time())]
+    def measure(self,ticks,now):
+        fresh={}
+        rows=[]
+        for x in ticks:
+            s=x['symbol']
+            if s not in self.pairs:continue
+            t=x['closeTime']/1000
+            p=float(x['lastPrice'])
+            if abs(now-t)>60 or p<=0:continue
+            n=int(x['lastId'])
+            if n<0:continue
+            fresh[s]=(t,n,p)
+            ask,bid=float(x['askPrice']),float(x['bidPrice'])
+            spread=100*(ask/bid-1) if ask>=bid>0 else None
+            history=[h[s] for h in self.snap if s in h and 10<=t-h[s][0]<=85 and h[s][1]<=n]
+            rate=ratio=change=seconds=None
+            flag='Ölçülüyor'
+            if history:
+                t0,n0,p0=min(history,key=lambda a:abs(t-a[0]-60))
+                seconds=t-t0
+                rate=(n-n0)*60/seconds
+                change=100*(p/p0-1)
+                avg=int(x['count'])/1440
+                ratio=rate/avg if avg else None
+                flag='Normal' if seconds>=40 else 'İlk ölçüm'
+                if seconds>=40 and n-n0>=30 and ratio is not None and ratio>=3:
+                    flag='Yukarı' if change>=0.3 else 'Aşağı' if change<=-0.3 else 'Yoğun'
+            rows.append((s,self.pairs[s],flag,p,change,rate,ratio,spread,seconds,int(x['count'])))
+        if not rows:raise ValueError()
+        self.snap.append(fresh)
+        return rows
+

@@ -1,0 +1,30 @@
+# AksoyRadar
+
+Windows için Binance Spot terminali. Piyasa taraması ve mum grafikleri anahtarsız çalışır. Gerçek emir gönderebilir. Kâr garantisi yoktur. İşlem tutarının tamamı kaybedilebilir.
+
+## Kullanım
+
+[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) EXE dosyasını yazabildiğiniz ayrı bir klasöre indirin. Kılavuzu aynı klasöre koyabilirsiniz. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
+
+- **Emirler → Tüm açık emirler** tüm Spot paritelerindeki emirleri gösterir. Bu ekran açıkken başarılı sorgular 30 saniyede bir yenilenir. Başlıktaki emir sayısının yanında sorgu saati vardır.
+- **Seçili parite geçmişi** grafikteki paritenin son 50 emrini listeler. Dolan, kalan, yüzde, durum ve tetik fiyatını kontrol edin. İptal edilmiş emrin dolmayan kısmı açık emir değildir. Aynı gruptaki bağlı satışlar tek pozisyona ait olabilir.
+- **API** sekmesinde kendi HMAC bilgilerinizi kullanın. Çekim ve transfer yetkisi vermeyin. İsteğe bağlı kayıt Windows DPAPI ile kullanıcı hesabında saklanır. Bilgileri ve günlükleri depoya eklemeyin.
+- **İşlem → Devam Et • Gerçek işlem** gerçek parayla otomatik alım satımı başlatır. Önce tutarı ve alım sayısını kontrol edin. Tek oturumda en fazla iki alım, alım başına 6–7,49 USDT ve ayrıca komisyon uygulanabilir. İlk stop sonrası yeni alımlar durur. Stop fiyatı ve gerçekleşme garanti edilmez.
+- **Yeni alımları durdur** Binance üzerindeki emirleri iptal etmez. **Emir kontrolü** önceki kaydı sorgular. Bekleyen kayıtları silmeden önce Binance üzerinde kontrol edin.
+- **Ayarlar** bölümünden görünümü ve tarama aralığını düzenleyebilirsiniz. Kişisel test raporları dağıtıma dahil değildir.
+
+## Güncellemeler
+
+Açılışta ve 15 dakikada bir kararlı GitHub Releases sürümü denetlenir. Ayarlar bölümünden elle denetleyebilirsiniz. EXE adı ve SHA-256 özeti uygulamaya gömülü Ed25519 açık anahtarıyla doğrulanır. Sürüm numarası artmalıdır. İndirme veya imza hatasında mevcut uygulama çalışmaya devam eder.
+
+İşlem oturumu, bekleyen yerel emir kaydı veya tamamlanmamış API girişi varsa geçiş ertelenir. Yeni süreç hazır sinyali gönderince eski pencere kapanır. Yeni sürüm izleme modunda başlar. Gerçek işlemler otomatik yeniden başlamaz.
+
+## Windows üzerinde geliştirme
+
+Python 3.14 x64 ve temiz bir sanal ortam kullanın.
+
+    python -m pip install -r requirements.txt
+    python -m unittest -v
+    python -m PyInstaller --noconfirm radar.spec
+
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/AksoyRadar-2.1.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle AksoyRadar-X.Y.Z.exe ve AksoyRadar-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.

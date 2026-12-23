@@ -1,0 +1,10 @@
+*
+!/.gitignore
+!/core.py
+!/terminal.py
+!/updater.py
+!/sign_release.py
+!/test_radar.py
+!/radar.spec
+!/requirements.txt
+!/README.md

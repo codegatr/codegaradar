@@ -1,0 +1,647 @@
+import core as C
+import updater,uuid,re
+from PySide6.QtWidgets import QProgressBar
+import math,sys,time,json,os,queue,threading,webbrowser,traceback
+from pathlib import Path
+from PySide6.QtCore import Qt,QPointF,QRectF,QTimer,QLockFile,QSize
+from PySide6.QtGui import QConicalGradient,QPainter,QPen,QColor,QFont,QBrush,QLinearGradient,QRadialGradient,QPainterPath,QIcon,QPixmap,QPolygonF
+from PySide6.QtWidgets import (QApplication,QWidget,QFrame,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QLineEdit,QComboBox,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QStackedWidget,QScrollArea,QCheckBox,QMessageBox,QSizePolicy,QToolTip)
+BG='#080e19';P='#101a29';T='#eff6ff';SUB='#94aac4';LINE='#223248';A='#52efc1';R='#ff748d';G='#ffca74';B='#80b6ff'
+def pen(c,w=1):return QPen(QColor(c),w)
+def fnt(n,b=False):
+    f=QFont('Segoe UI');f.setPixelSize(n);f.setBold(b);return f
+def fmt(n):return '—' if n is None else f'{n:,.8f}'.rstrip('0').rstrip('.')
+def pct(n):return '—' if n is None else f'{n:+.2f}%'
+def color(n):return SUB if not n else A if n>0 else R
+def label(txt='',size=13,col=T,bold=False):
+    x=QLabel(txt);x.setFont(fnt(size,bold));x.setStyleSheet('color:'+col+';background:transparent;');x.setTextFormat(Qt.PlainText);return x
+def btn(txt,fn,mode=''):
+    b=QPushButton(txt);b.setObjectName(mode);b.clicked.connect(lambda:fn());b.setCursor(Qt.PointingHandCursor);b.setMinimumHeight(32);return b
+def combo(items,chosen=None):
+    c=QComboBox();c.addItems(items)
+    if chosen in items:c.setCurrentText(chosen)
+    return c
+def box(parent,h=False,gap=8,m=0):
+    l=(QHBoxLayout if h else QVBoxLayout)(parent);l.setSpacing(gap);l.setContentsMargins(m,m,m,m);return l
+def row(l,*args,gap=8):
+    q=box(None,True,gap)
+    for x in args:
+        if x is None:q.addStretch()
+        else:q.addWidget(x)
+    l.addLayout(q)
+    return q
+def card(l,stretch=0,pad=14):
+    w=QFrame();w.setObjectName('panel');q=box(w,m=pad);l.addWidget(w,stretch);return q
+def table(headers):
+    t=QTableWidget(0,len(headers));t.verticalHeader().hide();t.verticalHeader().setDefaultSectionSize(33)
+    t.setHorizontalHeaderLabels(headers);t.setShowGrid(False);t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    t.setSelectionBehavior(QAbstractItemView.SelectRows);t.setSelectionMode(QAbstractItemView.SingleSelection)
+    t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);t.horizontalHeader().setDefaultAlignment(Qt.AlignLeft|Qt.AlignVCenter)
+    t.setMinimumSize(20,40);t.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
+    t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    return t
+def fill(t,records):
+    old=t.currentRow();sel=t.item(old,0).text() if old>=0 and t.item(old,0) else None
+    pos=t.verticalScrollBar().value();t.setUpdatesEnabled(False);t.clearSelection();t.setRowCount(len(records))
+    for i,items in enumerate(records):
+        for j,entry in enumerate(items):
+            s,c=entry if isinstance(entry,tuple) else (entry,T)
+            it=QTableWidgetItem(s);it.setForeground(QColor(c));it.setToolTip(s)
+            if not j:it.setFont(fnt(12,True))
+            t.setItem(i,j,it)
+        if sel and t.item(i,0).text()==sel:t.selectRow(i)
+    t.verticalScrollBar().setValue(pos);t.setUpdatesEnabled(True)
+
+class Mark(QWidget):
+    def __init__(self):super().__init__();self.setFixedSize(44,44)
+    def paintEvent(self,_):
+        p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen);p.setBrush(QColor(A))
+        p.drawPolygon(QPolygonF([QPointF(a,b) for a,b in [(1,39),(20,4),(25,4),(43,39),(33,39),(22,17),(11,39)]]))
+        p.setBrush(QColor(B));p.drawEllipse(QPointF(22,34),4.6,4.6)
+class Orbit(QWidget):
+    def __init__(self):
+        super().__init__();self.data=[];self.setMinimumHeight(120);self.setMaximumHeight(190);self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
+        self.setToolTip('Her nokta, işlem hızı yüksek bir çifttir. Merkeze yakınlık işlem hızını, renk fiyat yönünü gösterir.')
+    def paintEvent(self,_):
+        p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
+        w,h=self.width(),self.height();r=min(h*.47,w*.29);origin=QPointF(w*.5,h*.5)
+        p.translate(origin);rad=QRadialGradient(0,0,r);rad.setColorAt(0,QColor('#164957'));rad.setColorAt(1,QColor(P))
+        p.setPen(Qt.NoPen);p.setBrush(rad);p.drawEllipse(QPointF(),r,r)
+        p.setBrush(Qt.NoBrush);p.setPen(pen('#244254'))
+        for a in [.46,.66,.84,1]:p.drawEllipse(QPointF(),a*r,a*r)
+        for k in range(12):
+            a=k*math.pi/6;p.drawLine(QPointF(.46*r*math.cos(a),.46*r*math.sin(a)),QPointF(r*math.cos(a),r*math.sin(a)))
+        gradient=QConicalGradient(0,0,45)
+        gradient.setColorAt(0,QColor('#6052efc1'));gradient.setColorAt(.23,QColor('#0052efc1'));gradient.setColorAt(1,QColor('#0052efc1'))
+        p.setBrush(gradient);p.setPen(Qt.NoPen);p.drawEllipse(QPointF(),r,r)
+        p.setBrush(QColor(P));p.drawEllipse(QPointF(),r*.43,r*.43)
+        for tick in range(60):
+            angle=tick*math.pi/30
+            p.setPen(pen('#49838b' if tick%5==0 else '#244458'))
+            p.drawLine(QPointF(math.sin(angle)*r*.95,math.cos(angle)*r*.95),QPointF(math.sin(angle)*r,math.cos(angle)*r))
+        dots=sorted((x for x in self.data if x[5]),key=lambda x:-x[5])[:68]
+        p.setPen(Qt.NoPen)
+        for i,x in enumerate(dots):
+            a=i*2.39996-.55;d=(.5+.48*i/68)*r;c=color(x[4]);pt=QPointF(math.cos(a)*d,math.sin(a)*d)
+            p.setBrush(QColor('#25'+c[1:]));p.drawEllipse(pt,6,6);p.setBrush(QColor(c));p.drawEllipse(pt,2.6,2.6)
+        num=sum(x[2] in ('Yukarı','Aşağı','Yoğun') for x in self.data)
+        p.setPen(pen(T));p.setFont(fnt(22,True));p.drawText(QRectF(-36,-22,72,29),Qt.AlignCenter,str(num) if dots else '—')
+        p.setPen(pen(SUB));p.setFont(fnt(10));p.drawText(QRectF(-37,4,74,19),Qt.AlignCenter,'HAREKET')
+        for i,x in enumerate(dots[:4]):
+            side=-1 if i%2==0 else 1;y=(-1 if i<2 else 1)*r*.62
+            p.setPen(pen(color(x[4])));p.setFont(fnt(10,True));p.drawText(QRectF(side*(w*.5-36)-36,y-10,72,20),Qt.AlignCenter,x[0][:11])
+class Chart(QWidget):
+    def __init__(self):
+        super().__init__();self.setMinimumHeight(138);self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
+        self.bars=[];self.n=65;self.mouse=None;self.setMouseTracking(True);self.ema=True;self.volume=True;self.msg='Mumlar yükleniyor…'
+    def wheelEvent(self,e):
+        self.n=max(20,min(108,self.n+(-6 if e.angleDelta().y()>0 else 6)));self.update()
+    def mouseMoveEvent(self,e):self.mouse=e.position();self.update()
+    def leaveEvent(self,e):self.mouse=None;self.update()
+    def paintEvent(self,_):
+        p=QPainter(self);p.setFont(fnt(11));p.setPen(pen(SUB))
+        if not self.bars:p.drawText(self.rect(),Qt.AlignCenter,self.msg);return
+        bars=self.bars[-self.n:];n=len(bars);w=self.width()-80;h=self.height()-23;top=26
+        low=min(float(b[3]) for b in bars);high=max(float(b[2]) for b in bars);rng=max(1e-12,high-low);low-=rng*.06;high+=rng*.06
+        bottom=h*.8 if self.volume else h
+        def y(v):return top+(high-float(v))*(bottom-top)/(high-low)
+        def x(i):return (i+.5)*w/n
+        def line(a,b,c,d):p.drawLine(QPointF(a,b),QPointF(c,d))
+        for j in range(5):
+            v=low+j*(high-low)/4;p.setPen(pen(LINE));line(0,y(v),w,y(v));p.setPen(pen(SUB));p.drawText(QPointF(w+6,y(v)+4),fmt(v)[:11])
+            i=round((n-1)*j/4);p.setPen(pen(LINE));line(x(i),top,x(i),h);p.setPen(pen(SUB));p.drawText(QPointF(max(0,x(i)-16),h+17),time.strftime('%H:%M' if bars[i][6]-bars[i][0]<3600000 else '%d/%m',time.localtime(bars[i][0]/1000)))
+        peak=max(float(b[7]) for b in bars) or 1;cw=max(1,w/n*.66)
+        for i,b in enumerate(bars):
+            o,hi,lo,c=map(float,b[1:5]);col=A if c>=o else R;p.setPen(pen(col))
+            line(x(i),y(hi),x(i),y(lo));p.fillRect(QRectF(x(i)-cw/2,min(y(o),y(c)),cw,max(abs(y(o)-y(c)),1)),QColor(col))
+            if self.volume:
+                v=h*.16*float(b[7])/peak;p.fillRect(QRectF(x(i)-cw/2,h-v,cw,v),QColor('#75'+col[1:]))
+        if self.ema:
+            p.save();p.setClipRect(QRectF(0,top,w,bottom-top));p.setRenderHint(QPainter.Antialiasing)
+            for length,col in [(9,G),(21,B)]:
+                last=float(self.bars[0][4]);path=QPainterPath()
+                for i,b in enumerate(self.bars):
+                    last+=(float(b[4])-last)*2/(length+1);k=i-len(self.bars)+n
+                    if k<0:continue
+                    if k==0:path.moveTo(x(k),y(last))
+                    else:path.lineTo(x(k),y(last))
+                p.setPen(pen(col,1.4));p.drawPath(path)
+            p.restore()
+        v=float(bars[-1][4]);col=A if v>=float(bars[-1][1]) else R
+        q=pen(col);q.setStyle(Qt.DashLine);p.setPen(q);line(0,y(v),w,y(v));p.fillRect(QRectF(w,y(v)-9,80,18),QColor(col));p.setPen(pen(BG));p.drawText(QPointF(w+5,y(v)+4),fmt(v))
+        i=n-1
+        if self.mouse and self.mouse.x()<w:
+            i=min(n-1,max(0,int(self.mouse.x()*n/w)));p.setPen(pen(SUB));line(x(i),top,x(i),h);line(0,self.mouse.y(),w,self.mouse.y())
+        b=bars[i];p.setPen(pen(SUB));p.drawText(QPointF(2,14),time.strftime('%d/%m %H:%M',time.localtime(b[0]/1000))+'     '+'    '.join(a+' '+fmt(float(v)) for a,v in zip(['A','Y','D','K'],b[1:5])))
+
+QSS="""
+QWidget{color:#eef4ff;background:transparent}
+QWidget#base{background:#080e19}
+QFrame#panel{background:#101a29;border:1px solid #223248;border-radius:14px}
+QPushButton,QComboBox,QLineEdit{border:1px solid #2a3d55;border-radius:7px;padding:6px 9px;background:#162338}
+QPushButton{font-weight:600} QPushButton:hover,QComboBox:hover{background:#243852;border-color:#5486aa}
+QPushButton#main{background:#52efc1;color:#051d1c;border:none;font-weight:bold}
+QPushButton#stop{color:#ff8797;background:#361f2b;border-color:#683343}
+QPushButton:disabled,QPushButton#main:disabled{background:#1c2b3b;color:#8999ac}
+QLineEdit:focus{border:1px solid #52efc1}
+QComboBox QAbstractItemView{background:#18283e;selection-background-color:#264461}
+QTableWidget{border:0;background:#101a29;selection-background-color:#1c3a46;selection-color:#efffff;outline:0}
+QTableWidget::item{border-bottom:1px solid #1b2a3e;padding:0 3px}
+QHeaderView::section{padding:6px 2px;color:#94aac4;background:#142134;border:0;font-weight:600}
+QScrollBar:vertical{background:#122035;width:6px}
+QScrollBar::handle:vertical{background:#39526b;min-height:30px;border-radius:3px}
+QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}
+QScrollArea{border:0}QCheckBox{padding:3px 0}
+QToolTip{color:#eef4ff;background:#17283a;border:1px solid #405770}
+"""
+def progress(a):
+    total=C.D(a['origQty']);done=C.D(a['executedQty'])
+    def display(x):
+        t=format(x,'f')
+        return t.rstrip('0').rstrip('.') if '.' in t else t
+    return (float(min(100,max(0,done*100/total))) if total>0 else None,display(total) if total else '—',display(done),display(max(total-done,0)) if total else '—')
+
+class Terminal(QWidget):
+    def __init__(self):
+        super().__init__();self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground);self.setWindowTitle('AksoyRadar '+updater.CURRENT+'');self.resize(1550,890);self.setMinimumSize(1120,680)
+        self.feed=C.Pulse();self.bus=queue.Queue();self.busy=set();self.mov=[];self.strategy=[];self.tick={};self.slow=0;self.tf='15m'
+        self.settings=C.folder/'ekran.json'
+        try:self.cfg=json.loads(self.settings.read_text(encoding='utf8'))
+        except Exception:self.cfg={}
+        self.old=C.legacy();self.trading=False;self.recovering=False;self.stop=threading.Event();self.workid=0;self.selected='BTCUSDT'
+        self.order={};self.selwatch=set(self.cfg.get('stars',[]));self.testmode='--test' in sys.argv
+        self.lastsignal=set();self.orderread()
+        if not self.testmode:
+            try:
+                for line in reversed((C.folder/'islemler.txt').read_text(encoding='utf8').splitlines()):
+                    fields=line.split()
+                    if len(fields)>2 and fields[2].isalnum() and fields[2].endswith('USDT'):
+                        self.selected=fields[2];break
+            except OSError:pass
+        self.selected=self.order.get('symbol',self.selected)
+        self.scanstamp='Taranıyor';self.orderhint='';self.initialorders=True
+        self.top=box(self,m=14,gap=10)
+        head=box(None,True,10);self.top.addLayout(head);head.addWidget(Mark())
+        head.addWidget(label('AKSOY',23,T,True));head.addWidget(label('RADAR',23,A,True));head.addWidget(label('  '+updater.CURRENT+'    /    BINANCE SPOT',12,SUB,True));head.addStretch()
+        self.net=label('●  Başlatılıyor',12,G,True);self.clock=label('',13,SUB,True)
+        head.addWidget(self.net);head.addWidget(self.clock)
+        head.addWidget(btn('Yenile',self.refresh))
+        head.addWidget(btn('Ayarlar',lambda:self.tab(1)))
+        self.strip=box(None,True,10);self.top.addLayout(self.strip)
+        self.tickers={}
+        for s in ('BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT'):
+            q=card(self.strip,1,9);v=label('—',15,T,True);delta=label('—',12,A,True)
+            row(q,label(s[:-4],12,SUB,True),v,None,delta,gap=5)
+            self.tickers[s]=(v,delta)
+        body=box(None,True,10);self.top.addLayout(body,1)
+        left=card(body,26,12);center=QWidget();mid=box(center,False,10);body.addWidget(center,49);right=card(body,26,14)
+        self.pulsecount=label('—',11,SUB)
+        row(left,label('Piyasa',18,T,True),None,self.pulsecount)
+        self.orbit=Orbit();left.addWidget(self.orbit,2)
+        self.search=QLineEdit();self.search.setPlaceholderText('Parite ara');self.search.setClearButtonEnabled(True)
+        self.scope=combo(['Tümü','USDT','TRY','Ani hareket','Favoriler'],self.cfg.get('scope'))
+        row(left,self.search,self.scope)
+        self.sort=combo(['İşlem hızı','Hız çarpanı','En çok yükselen','En çok düşen','24 saat işlem sayısı'],self.cfg.get('sort'))
+        row(left,label('Sıralama',12,SUB),None,self.sort)
+        self.market=table(['Parite','Fiyat','24 sa %','Hız ×']);left.addWidget(self.market,6)
+        self.market.setToolTip('Hız çarpanı, son ölçümde dakika başına işlem sayısının günlük ortalama hıza oranıdır.')
+        self.market.horizontalHeader().setSectionResizeMode(0,QHeaderView.Fixed);self.market.setColumnWidth(0,101)
+        self.market.cellClicked.connect(lambda i,j:self.choose(self.market.item(i,0).text()))
+        self.search.textChanged.connect(self.filter)
+        self.scope.currentTextChanged.connect(self.filter);self.sort.currentTextChanged.connect(self.filter)
+        self.mstat=label('Veri bekleniyor',11,SUB);left.addWidget(self.mstat)
+        ch=card(mid,57,14)
+        self.pair=label('',19,T,True);self.fav=btn('☆',self.star);self.fav.setFixedWidth(36)
+        self.inter=combo(['1m','5m','15m','1h','4h'],self.cfg.get('tf','15m'));self.inter.currentTextChanged.connect(self.changeframe)
+        row(ch,self.pair,self.fav,None,label('Mum aralığı',12,SUB),self.inter)
+        self.price=label('—',27,T,True);self.delta=label('—',13,A,True)
+        row(ch,self.price,self.delta,None,label('EMA 9',12,G),label('EMA 21',12,B))
+        self.chart=Chart();ch.addWidget(self.chart,1)
+        self.info=label('Grafiği büyütmek için fare tekerleğini kullanın.',11,SUB);ch.addWidget(self.info)
+        st=card(mid,43,12)
+        self.mode=combo(['Strateji','Sadece sinyaller','Emir günlüğü','Sanal test'])
+        self.mode.currentIndexChanged.connect(self.paintstrategy)
+        self.scnt=label('—',12,SUB)
+        row(st,label('Tarama',17,T,True),self.scnt,None,self.mode)
+        self.candidates=table(['Parite','Durum','1 sa %','RSI','Hacim ×','Fark %'])
+        self.candidates.cellClicked.connect(self.candidate);st.addWidget(self.candidates,1)
+        self.sstat=label('Strateji taranıyor…',11,SUB);st.addWidget(self.sstat)
+        self.tabs=[]
+        for i,n in enumerate(['İşlem','Ayarlar','API','Emirler']):
+            self.tabs.append(btn(n,lambda i=i:self.tab(i)))
+        row(right,*self.tabs)
+        self.stack=QStackedWidget();right.addWidget(self.stack,1)
+        self.pages=[]
+        for j in range(4):
+            scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            page=QWidget();l=box(page,gap=10,m=3);scroll.setWidget(page);self.stack.addWidget(scroll);self.pages.append(l)
+        l,settings,api,orderspage=self.pages;self.initorders(orderspage)
+        self.ordername=label('Yerel emir planı',17,T,True);l.addWidget(self.ordername)
+        self.orderval=[]
+        for name in ('Alış limiti','Son fiyat','Hedef','Stop tetikleyicisi','Satış miktarı'):
+            v=label('—',14,A if name=='Hedef' else R if name.startswith('Stop') else T,True);self.orderval.append(v)
+            row(l,label(name,13,SUB),None,v)
+        self.dist=label('',12,B);self.dist.setWordWrap(True);l.addWidget(self.dist)
+        self.pick=btn('Grafikte göster',lambda:self.choose(self.order.get('symbol','BTCUSDT')));l.addWidget(self.pick)
+        l.addWidget(label('Oturum sınırları',15,T,True))
+        self.amount=combo(['6.00','6.50','7.00','7.49'],self.cfg.get('amount','7.49'))
+        self.orders=combo(['1','2'],self.cfg.get('orders','2'))
+        row(l,label('Alım başına USDT',12,SUB),None,self.amount)
+        row(l,label('En çok alım',12,SUB),None,self.orders)
+        self.amount.currentTextChanged.connect(self.budget);self.orders.currentTextChanged.connect(self.budget)
+        self.maxtext=label('',12,G,True);l.addWidget(self.maxtext)
+        self.disclose=label('Hedef +%4, stop −%2. İlk stopta yeni alım durur. Satış fiyatı garanti edilmez. Alımın tamamı kaybedilebilir.',12,SUB);self.disclose.setWordWrap(True);l.addWidget(self.disclose)
+        l.addStretch()
+        self.notice=label('',12,G,True);self.notice.setWordWrap(True);right.addWidget(self.notice)
+        self.accept=btn('Devam Et  •  Gerçek işlem',self.start,'main');self.accept.setMinimumHeight(41);right.addWidget(self.accept)
+        self.halt=btn('Yeni alımları durdur',self.haltfn,'stop');self.halt.setEnabled(False);right.addWidget(self.halt)
+        settings.addWidget(label('Ekran ve bildirim',17,T,True))
+        self.nextupdate=0;self.pending=None;self.child=None
+        self.updateinfo=label('GitHub sürümü denetleniyor…',12,SUB)
+        self.updateinfo.setWordWrap(True);settings.addWidget(self.updateinfo)
+        settings.addWidget(btn('Güncellemeyi denetle',self.updateNow))
+        self.interval=combo(['15','30','60'],self.cfg.get('interval','15'))
+        self.cadence=combo(['60','120','300'],self.cfg.get('cadence','60'))
+        row(settings,label('Piyasa • sn',13,SUB),None,self.interval)
+        row(settings,label('Strateji ekranı • sn',13,SUB),None,self.cadence)
+        self.switches={}
+        for key,txt,d in [('ema','EMA çizgileri',True),('volume','Hacim sütunları',True),('beep','Yeni strateji sinyalinde ses',False),('hide','Tutarları gizle',False)]:
+            c=QCheckBox(txt);c.setChecked(self.cfg.get(key,d));settings.addWidget(c);self.switches[key]=c;c.toggled.connect(self.preferences)
+        settings.addWidget(label('Strateji kuralları',15,T,True))
+        hint=label('15 dk kapanış > EMA 9 > EMA 21\nRSI 50–70  •  Hacim ≥ 1,5 kat\nSaatlik artış %0–3  •  Giriş makası ≤ %0,15\n\nGörüntü ayarları gerçek emir kurallarını değiştirmez. Hızlı tarama yalnızca gözlem içindir.',12,SUB)
+        hint.setWordWrap(True);settings.addWidget(hint)
+        settings.addWidget(btn('Geçmiş test raporu',lambda:self.file('Strateji.html')))
+        settings.addWidget(btn('Gece karşılaştırması',lambda:self.file('Gece-karsilastirma.txt')))
+        settings.addWidget(btn('Kullanım kılavuzu',lambda:self.file('Kilavuz.txt')))
+        settings.addStretch()
+        api.addWidget(label('Binance bağlantısı',17,T,True))
+        self.keystatus=label('Şifreli kayıt bulundu' if C.vault.exists() else 'Kayıt bulunamadı',12,A);api.addWidget(self.keystatus)
+        self.key=QLineEdit();self.secret=QLineEdit()
+        for field,n in [(self.key,'API Key'),(self.secret,'Secret Key')]:
+            field.setPlaceholderText(n);field.setEchoMode(QLineEdit.Password);api.addWidget(field)
+        self.savekey=QCheckBox('Başarılı testte şifreli sakla');self.savekey.setChecked(True);api.addWidget(self.savekey)
+        desc=label('Alanları boş bırakırsanız Windows hesabınızdaki mevcut kayıt kullanılır. Yalnızca kendi HMAC anahtarınızı girin. Çekim ve transfer izni vermeyin.',12,SUB)
+        desc.setWordWrap(True);api.addWidget(desc)
+        self.testbtn=btn('Emirsiz bağlantı testi',self.probe);api.addWidget(self.testbtn)
+        self.teststatus=label('',12,A);self.teststatus.setWordWrap(True);api.addWidget(self.teststatus)
+        api.addWidget(btn('Binance API yönetimi',lambda:webbrowser.open('https://www.binance.com/en/my/settings/api-management')))
+        api.addWidget(btn('Yerel anahtarı unut',self.forget))
+        api.addStretch()
+        self.foot=label('Yükleniyor…',12,SUB)
+        row(self.top,self.foot,None,label('SPOT    /    USDT    •    15 dk strateji',11,SUB,True))
+        self.interval.currentTextChanged.connect(self.preferences);self.cadence.currentTextChanged.connect(self.preferences)
+        self.nextmarket=self.nextstrategy=self.nextchart=self.nextlocal=self.nextlegacy=0
+        self.first=True;self.tab(3 if self.testmode else 0);self.budget();self.preferences();self.choose(self.selected);self.guard()
+        self.timer=QTimer(self);self.timer.timeout.connect(self.step);self.timer.start(300)
+
+    def initorders(self,l):
+        self.ordersData=[];self.nextorders=0;self.refreshid=0
+        self.ordermode=combo(['Tüm açık emirler','Seçili parite geçmişi'])
+        self.ordersTitle=label('Spot emirler',17,T,True)
+        row(l,self.ordersTitle,None,btn('↻',self.again))
+        l.addWidget(self.ordermode)
+        self.ordermode.currentIndexChanged.connect(self.again)
+        self.orderStatus=label('Binance yanıtı bekleniyor…',12,SUB)
+        self.orderStatus.setWordWrap(True);l.addWidget(self.orderStatus)
+        self.orderbox=box(None,gap=9);l.addLayout(self.orderbox)
+        self.more=btn('Daha fazla göster',self.moreorders);self.more.hide();l.addWidget(self.more)
+        l.addWidget(btn('Binance’te açık emirler',lambda:webbrowser.open('https://www.binance.com/en/my/orders/exchange/openorder')))
+        l.addStretch();self.pagecap=10
+    def moreorders(self):
+        self.pagecap+=15;self.paintorders()
+    def again(self,*_):
+        self.refreshid+=1;self.nextorders=0;self.pagecap=10
+        self.ordersData=[];self.paintorders();self.orderStatus.setText('Binance yanıtı bekleniyor…')
+    def queryorders(self):
+        rev=self.refreshid;symbol=self.selected if self.ordermode.currentIndex() else ''
+        def get():
+            if self.testmode:
+                return rev,symbol,[dict(symbol='TESTUSDT',type=t,origQty='100',executedQty=v,price='0.085',stopPrice='0.0801',side='SELL',orderListId=1,status='NEW',time=int(time.time()*1000)) for t,v in [('LIMIT_MAKER','25'),('STOP_LOSS','0')]],''
+            try:
+                if not C.vault.exists():return rev,symbol,[],'API sekmesinde bağlantıyı kaydedin.'
+                keys=C.load_keys(C.vault)
+                data=C.signed(keys,'allOrders',symbol=symbol,limit=50) if symbol else C.signed(keys,'openOrders')
+                return rev,symbol,sorted(data,key=lambda a:(a['time'],a['orderId']),reverse=True),''
+            except Exception as e:return rev,symbol,[],friendly(e)
+        self.launch('orders',get)
+    def paintorders(self):
+        while self.orderbox.count():
+            obj=self.orderbox.takeAt(0).widget()
+            if obj:obj.deleteLater()
+        self.more.setVisible(len(self.ordersData)>self.pagecap)
+        hidden=self.cfg.get('hide')
+        for a in self.ordersData[:self.pagecap]:
+            per,total,filled,remaining=progress(a)
+            q=card(self.orderbox,pad=10);q.parentWidget().setStyleSheet('QFrame#panel{background:#152338;border:1px solid #273c55;border-radius:10px}')
+            buying=a['side']=='BUY'
+            typ={'LIMIT_MAKER':'Limit maker','STOP_LOSS':'Stop piyasa','STOP_LOSS_LIMIT':'Stop limit','MARKET':'Piyasa','LIMIT':'Limit','TAKE_PROFIT':'Kâr al','TAKE_PROFIT_LIMIT':'Kâr al limit'}.get(a['type'],a['type'])
+            status={'NEW':'Açık','FILLED':'Tamamlandı','CANCELED':'İptal','PARTIALLY_FILLED':'Kısmi','EXPIRED':'Süresi doldu','PENDING_NEW':'Bekliyor','REJECTED':'Reddedildi','EXPIRED_IN_MATCH':'Sona erdi'}.get(a['status'],a['status'])
+            row(q,btn(a['symbol'],lambda s=a['symbol']:self.choose(s)),None,label('ALIŞ' if buying else 'SATIŞ',11,A if buying else R,True),label(status,12,B))
+            stop=float(a.get('stopPrice',0));px=float(a.get('price',0))
+            row(q,label(typ,12,T,True),None,label(('Tetik '+fmt(stop)) if stop else (fmt(px) if px else 'Piyasa'),13,G,True))
+            if stop and px and 'LIMIT' in a['type']:q.addWidget(label('Limit fiyatı  '+fmt(px),12,SUB))
+            bar=QProgressBar();bar.setRange(0,10000);bar.setValue(round(100*per) if per is not None else 0);bar.setTextVisible(False);bar.setFixedHeight(6)
+            bar.setStyleSheet('QProgressBar{background:#304259;border:0;border-radius:3px}QProgressBar::chunk{background:#52efc1;border-radius:3px}')
+            q.addWidget(bar)
+            hide=lambda n:'•••' if hidden else n
+            row(q,label('Dolan  '+hide(filled)+' / '+hide(total),12,T),None,label(f'%{per:.2f}' if per is not None else '—',13,A,True))
+            row(q,label(('Kalan  ' if a['status'] in ('NEW','PARTIALLY_FILLED','PENDING_NEW') else 'Dolmayan  ')+hide(remaining),12,SUB),None,label(time.strftime('%d.%m  %H:%M',time.localtime(a['time']/1000)),11,SUB))
+            if a.get('orderListId',-1)>=0:q.addWidget(label('Bağlı grup   •   '+str(a['orderListId'])[-6:],11,B))
+
+    def file(self,n):
+        p=(Path(sys.executable).parent if getattr(sys,'frozen',False) else Path.cwd()/'outputs')/n
+        if p.exists():os.startfile(str(p))
+        else:self.foot.setText(n+' bulunamadı.')
+    def budget(self,*_):
+        self.maxtext.setText('En çok %.2f USDT + komisyon'%(float(self.amount.currentText())*int(self.orders.currentText())))
+        self.preferences()
+    def preferences(self,*_):
+        if not hasattr(self,'switches'):return
+        opts={k:c.isChecked() for k,c in self.switches.items()}
+        self.cfg.update(**opts,interval=self.interval.currentText(),cadence=self.cadence.currentText(),tf=self.inter.currentText(),sort=self.sort.currentText(),scope=self.scope.currentText(),stars=list(self.selwatch),orders=self.orders.currentText(),amount=self.amount.currentText())
+        self.chart.ema=opts['ema'];self.chart.volume=opts['volume'];self.chart.update()
+        if not self.testmode:
+            try:self.settings.write_text(json.dumps(self.cfg,ensure_ascii=False),encoding='utf8')
+            except OSError:self.foot.setText('Ayarlar kaydedilemedi.')
+        if opts['hide']:self.teststatus.clear()
+        self.orderdisplay()
+        self.paintorders()
+    def tab(self,i):
+        self.stack.setCurrentIndex(i);self.guard()
+        if i==3 and time.monotonic()>=self.nextorders:self.again()
+        for k,b in enumerate(self.tabs):b.setStyleSheet('background:#183e40;color:#52efc1;border-color:#28625e' if i==k else '')
+    def orderread(self):
+        try:self.order=json.loads(C.lock.read_text(encoding='utf8')) if C.lock.exists() else {}
+        except Exception:self.order={}
+    def orderdisplay(self):
+        o=self.order;symbol=o.get('symbol');v=self.tick.get(symbol)
+        self.ordername.setText((symbol+'   /   Yerel plan') if symbol else 'Bekleyen kayıt yok')
+        self.pick.setEnabled(bool(symbol))
+        def num(k):
+            try:return float(o[k])
+            except Exception:return None
+        px=v[3] if v else None;base=num('workingPrice')
+        for j,(q,n) in enumerate(zip(self.orderval,[base,px,num('pendingAbovePrice'),num('pendingBelowStopPrice'),num('pendingQuantity')])):
+            q.setText('•••' if j==4 and self.cfg.get('hide') else fmt(n))
+        self.dist.setText(('Limite göre '+pct(100*(px/base-1))+'  •  Gerçekleşme teyidi değildir.') if base and px else 'Açık emirleri Binance üzerinden doğrulayın.')
+    def star(self):
+        self.selwatch.symmetric_difference_update({self.selected});self.fav.setText('★' if self.selected in self.selwatch else '☆');self.filter()
+    def choose(self,s):
+        self.selected=s
+        if self.ordermode.currentIndex():self.again()
+        self.pair.setText(s);self.fav.setText('★' if s in self.selwatch else '☆')
+        self.chart.bars=[];self.chart.msg='Mumlar yükleniyor…';self.chart.update();self.nextchart=0;self.updateprice()
+    def changeframe(self,*_):
+        self.choose(self.selected);self.preferences()
+    def updateprice(self):
+        x=self.tick.get(self.selected)
+        self.price.setText(fmt(x[3]) if x else '—')
+        self.delta.setText(('24 sa   '+pct(x[10])) if x else 'Veri bekleniyor')
+        self.delta.setStyleSheet('color:'+color(x[10] if x else 0))
+    def filter(self,*_):
+        q=self.search.text().strip().upper();sc=self.scope.currentText();sort=self.sort.currentIndex()
+        data=[r for r in self.mov if q in r[0] and (sc=='Tümü' or sc==r[1] or sc=='Favoriler' and r[0] in self.selwatch or sc=='Ani hareket' and r[2] in ('Yukarı','Aşağı','Yoğun'))]
+        data.sort(key=lambda r:((r[5] or 0,r[6] or 0,r[10],-r[10],r[9])[sort],r[9]),reverse=True)
+        fill(self.market,[[(r[0],G if r[0] in self.selwatch else T),fmt(r[3]),(pct(r[10]),color(r[10])),('—' if r[6]==None else f'{r[6]:.1f}×',G if (r[6] or 0)>=3 else SUB)] for r in data])
+        self.pulsecount.setText(str(len(data))+' / '+str(len(self.feed.pairs))+' çift')
+        if _ and hasattr(self,'switches'):self.preferences()
+    def candidate(self,i,j):
+        if self.mode.currentIndex()<2:self.choose(self.candidates.item(i,0).text())
+    def paintstrategy(self,*_):
+        if not hasattr(self,'candidates'):return
+        mode=self.mode.currentIndex();tbl=self.candidates
+        if mode in [2,3]:
+            tbl.setColumnCount(1);tbl.setHorizontalHeaderLabels(['Yerel günlük  •  TSİ' if mode==2 else 'Sanal karşılaştırma  •  Gerçek hesap verisi içermez'])
+            lines=[]
+            try:
+                if mode==2:
+                    for l in (C.folder/'islemler.txt').read_text(encoding='utf8').splitlines()[-100:][::-1]:
+                        if 'Gönderim {' in l:
+                            a=json.loads(l[l.index('{'):]);l=l[:19]+'    '+a['symbol']+'   /   Alış limiti '+fmt(float(a['workingPrice']))
+                        if '[' in l:l=l.split('[')[0]+'Emir numaraları alındı'
+                        lines.append(l)
+                else:
+                    path=(Path(sys.executable).parent if getattr(sys,'frozen',False) else Path.cwd()/'outputs')/'Gece-karsilastirma.txt'
+                    lines=[l for l in path.read_text(encoding='utf-8-sig').splitlines() if l]
+            except Exception:pass
+            fill(tbl,[[l] for l in lines] or [['Henüz kayıt yok']]);return
+        tbl.setColumnCount(6);tbl.setHorizontalHeaderLabels(['Parite','Durum','1 sa %','RSI','Hacim ×','Makas %'])
+        rows=sorted(self.strategy,key=lambda r:(r[5]!='İzle',-r[8]))
+        fill(tbl,[[x[0],(x[5],A if x[5]=='İzle' else SUB),(pct(x[6]),color(x[6])),f'{x[7]:.1f}',f'{x[8]:.2f}',f'{x[4]:.3f}'] for x in rows if mode==0 or x[5]=='İzle'])
+    def refresh(self):
+        self.nextmarket=self.nextstrategy=self.nextchart=0;self.paintstrategy();self.again()
+    def launch(self,kind,fn):
+        if kind in self.busy:return
+        self.busy.add(kind)
+        def work():
+            try:self.bus.put((kind,fn(),0))
+            except (C.Slow,C.Limit):self.bus.put((kind,None,300))
+            except Exception:self.bus.put((kind,None,30))
+        threading.Thread(target=work,daemon=True).start()
+    def guard(self):
+        blocked=self.old or self.trading or self.testmode or self.child is not None
+        self.accept.setEnabled(not blocked and self.stack.currentIndex()==0 and C.vault.exists())
+        self.halt.setEnabled(self.trading and not self.stop.is_set());self.halt.setText('Takibi durdur' if self.recovering else 'Yeni alımları durdur')
+        self.amount.setEnabled(not self.trading);self.orders.setEnabled(not self.trading)
+        self.accept.setText('Devam Et  •  Emir kontrolü' if C.lock.exists() else 'Devam Et  •  Gerçek işlem')
+        if self.old:self.notice.setText('Önceki sürüm açık. Bu ekran izleme modunda.')
+        elif not self.trading and not C.vault.exists():self.notice.setText('API sekmesinde bağlantıyı test edip kaydedin.')
+        elif not self.trading and C.lock.exists():self.notice.setText('Önceki emir doğrulanacak. Bu adım yeni alım açmaz.')
+        elif not self.trading:
+            self.notice.setText(('Devam Et gerçek işlemi başlatır. ' +self.maxtext.text()) if self.stack.currentIndex()==0 else 'Başlatmak için İşlem sekmesindeki tutarları inceleyin.')
+    def forget(self):
+        if self.trading or 'probe' in self.busy:return
+        if QMessageBox.question(self,'Kaydı unut','Yerel kayıt silinsin mi? Binance anahtarı etkin kalacak.')==QMessageBox.Yes:
+            try:C.vault.unlink(missing_ok=True)
+            except OSError:self.teststatus.setText('Kayıt silinemedi.');return
+            self.key.clear();self.secret.clear();self.again();self.keystatus.setText('Kayıt yok');self.guard()
+    def probe(self):
+        if self.trading or self.testmode:return
+        key=self.key.text();secret=self.secret.text();save=self.savekey.isChecked();self.testbtn.setEnabled(False)
+        self.teststatus.setText('Bağlantı kontrol ediliyor…')
+        self.key.setEnabled(False);self.secret.setEnabled(False)
+        def run():
+            try:
+                keys=C.read_pair([key,secret]) if key or secret else C.load_keys(C.vault)
+                free=C.check(keys)
+                if save and key:C.store_keys(C.vault,keys)
+                return 'Kontrol başarılı' if self.cfg.get('hide') else f'Kontrol başarılı • {free:.2f} USDT serbest'
+            except Exception as e:return friendly(e)
+        self.launch('probe',run)
+    def start(self):
+        if self.child or self.old or self.trading or self.testmode or self.stack.currentIndex()!=0 or 'probe' in self.busy:return
+        if C.legacy():self.old=True;self.guard();return
+        self.trading=True;self.recovering=C.lock.exists();self.stop.clear();self.guard();self.testbtn.setEnabled(False);self.stack.widget(2).setEnabled(False)
+        n=int(self.orders.currentText());amount=self.amount.currentText();existing=self.recovering
+        self.notice.setText('Emir kaydı sorgulanıyor…' if existing else 'Oturum doğrulanıyor…')
+        def run():
+            try:
+                keys=C.load_keys(C.vault)
+                if existing:
+                    resume(keys,self.bus,self.stop)
+                elif not C.lock.exists():
+                    C.trade(keys,self.stop,TradeBus(self.bus),n,amount)
+                else:raise ValueError('Emir kontrolü gerekli')
+            except Exception as e:self.bus.put(('trade',friendly(e),0))
+            finally:self.bus.put(('done','',0))
+        threading.Thread(target=run,daemon=True).start()
+    def haltfn(self):
+        self.stop.set();self.halt.setEnabled(False);self.notice.setText('Yeni alımlar durdu. Gönderilmiş emirler Binance’te kalır.')
+    def updateNow(self):
+        self.nextupdate=0
+    def updates(self,now):
+        if self.testmode or not getattr(sys,'frozen',False):return
+        if self.child:
+            if self.child.poll() is not None:
+                self.child=None;self.pending=None;self.setEnabled(True);self.guard()
+                self.updateinfo.setText('Yeni sürüm açılamadı. Mevcut sürüm çalışıyor.')
+            elif self.ready.exists():
+                self.ready.unlink(missing_ok=True);self.close()
+            elif now>self.deadline:
+                self.child=None;self.pending=None;self.setEnabled(True);self.guard()
+                self.updateinfo.setText('Başlatma zaman aşımı. Mevcut sürüm çalışıyor.')
+            return
+        if self.pending:
+            if self.trading or C.lock.exists() or self.old or 'probe' in self.busy or self.key.text() or self.secret.text():
+                self.updateinfo.setText('Güncelleme hazır. İşlem ve API ayarlarının bitmesi bekleniyor.')
+                return
+            try:
+                self.ready=C.folder/('ready-'+uuid.uuid4().hex)
+                self.child=updater.launch(self.pending,self.ready.name)
+                self.deadline=now+60;self.setEnabled(False)
+                self.updateinfo.setText('Doğrulanan sürüm açılıyor…')
+            except Exception:
+                self.pending=None;self.updateinfo.setText('Güncelleme başlatılamadı.')
+        elif now>=self.nextupdate and 'update' not in self.busy:
+            self.nextupdate=now+900
+            self.updateinfo.setText('GitHub sürümü denetleniyor…')
+            self.launch('update',lambda:updater.check(Path(sys.executable).parent))
+    def titleinfo(self):
+        self.setWindowTitle('AksoyRadar '+updater.CURRENT+'   /   Binance Spot Radar'+self.orderhint+'    •    '+self.scanstamp)
+    def step(self):
+        now=time.monotonic()
+        while not self.bus.empty():
+            kind,v,err=self.bus.get();self.busy.discard(kind);stamp=time.strftime('%H:%M:%S')
+            if err==300:self.slow=now+300
+            if kind=='update':
+                self.pending=v
+                self.updateinfo.setText(('Sürüm doğrulanamadı. Yeniden denenecek.' if err else ('Güncelleme hazır' if v else 'Yeni sürüm bulunamadı'))+' • '+stamp)
+            elif kind=='market':
+                self.nextmarket=now+(err or int(self.interval.currentText()))
+                self.mov=v or [];self.tick={x[0]:x for x in self.mov};self.orbit.data=self.mov;self.orbit.update()
+                self.mstat.setText(('Son ölçüm  '+stamp+'    •    İşlem hızı tahmini') if v else 'Veri kesildi • Yeniden denenecek')
+                self.net.setText('●  CANLI VERİ' if v else '●  VERİ YOK');self.net.setStyleSheet('color:'+(A if v else R))
+                self.filter();self.updateprice();self.orderdisplay()
+                for s,(value,d) in self.tickers.items():
+                    x=self.tick.get(s);value.setText(fmt(x[3]) if x else '—');d.setText(pct(x[10]) if x else '—');d.setStyleSheet('color:'+color(x[10] if x else 0))
+            elif kind=='strategy':
+                self.nextstrategy=now+(err or int(self.cadence.currentText()))
+                self.strategy=v[1] if v else [];new={x[0] for x in self.strategy if x[5]=='İzle'}
+                if v and not self.first and new-self.lastsignal and self.cfg.get('beep'):QApplication.beep()
+                if v:self.lastsignal=new;self.first=False
+                self.scnt.setText(f'{len(self.strategy)} çift   /   {len(new)} sinyal')
+                self.sstat.setText('Kapanmış 15 dk mumlar    •    '+stamp if v else 'Strateji verisi yok • Yeniden denenecek')
+                self.scanstamp=stamp if v else 'Veri kesildi';self.titleinfo()
+                self.paintstrategy()
+            elif kind=='chart':
+                if v and v[:2]!=(self.selected,self.inter.currentText()):self.nextchart=0;continue
+                self.nextchart=now+(err or int(self.interval.currentText()))
+                self.chart.bars=v[2] if v else [];self.chart.msg='Grafik güncellenemedi';self.chart.update()
+                self.info.setText('Güncel mum dahil    •    Tekerlekle yakınlaştır    •    '+stamp if v else 'Veri alınamadı')
+            elif kind=='orders':
+                if not v or v[0]!=self.refreshid:continue
+                _,symbol,self.ordersData,msg=v;self.nextorders=now+(90 if msg else 30)
+                count=len(self.ordersData)
+                note=('Son 50 emir • '+symbol) if symbol else 'Tüm pariteler'
+                self.initialorders=False
+                self.orderhint='   |   '+('Emirler alınamadı' if msg else (symbol+' geçmişi' if symbol else str(count)+' açık emir'))+'  '+stamp
+                self.titleinfo()
+                if not msg and not symbol and not count:note='Açık Spot emri bulunmuyor'
+                self.orderStatus.setText(msg or (note+'   /   '+str(count)+' emir   •   '+stamp+('   /   Bağlı satışlar tek pozisyona ait olabilir.' if any(a.get('orderListId',-1)>=0 for a in self.ordersData) else '')))
+                self.paintorders()
+            elif kind=='legacy':
+                self.old=True if err else v;self.guard()
+            elif kind=='probe':
+                self.key.setEnabled(True);self.secret.setEnabled(True);self.testbtn.setEnabled(True);self.teststatus.setText(v or 'Bağlantı hatası')
+                if v and v.startswith('Kontrol başarılı') and self.savekey.isChecked():self.key.clear();self.secret.clear()
+                self.keystatus.setText('Şifreli kayıt bulundu' if C.vault.exists() else 'Kayıt bulunamadı');self.again();self.guard()
+            elif kind=='trade':
+                msg='Hesap doğrulandı. Sinyal bekleniyor.' if self.cfg.get('hide') and 'USDT serbest' in v else v
+                self.notice.setText(msg);self.foot.setText(msg)
+            elif kind=='done':
+                self.trading=False;self.recovering=False;self.stack.widget(2).setEnabled(True);self.testbtn.setEnabled(True);self.guard()
+        self.clock.setText(time.strftime('%d.%m.%Y    %H:%M:%S'))
+        self.updates(now)
+        if now>=self.nextlegacy:
+            self.nextlegacy=now+12;self.launch('legacy',C.legacy)
+        if now>=self.nextlocal:
+            self.nextlocal=now+4;self.orderread();self.orderdisplay()
+            if not self.trading and self.foot.text()=='Yükleniyor…':self.foot.setText('Yerel izleme    /    Emirler Binance üzerinden doğrulanmalıdır.')
+            self.guard()
+        if now<self.slow:
+            self.net.setText('API sınırı • Bekliyor');return
+        if now>=self.nextorders and (self.initialorders or self.stack.currentIndex()==3):self.queryorders()
+        if now>=self.nextmarket:self.launch('market',self.feed.fetch)
+        if now>=self.nextstrategy:self.launch('strategy',C.scan)
+        if now>=self.nextchart:
+            s=self.selected;tf=self.inter.currentText()
+            self.launch('chart',lambda:(s,tf,C.get('klines',symbol=s,interval=tf,limit=120)))
+    def closeEvent(self,e):
+        if self.trading and QMessageBox.question(self,'Oturum açık','Yeni alımlar ve takip duracak. Borsadaki emirler kalacak. Kapatılsın mı?')!=QMessageBox.Yes:
+            e.ignore();return
+        self.stop.set();e.accept()
+
+class TradeBus:
+    def __init__(self,b):self.b=b
+    def put(self,data):
+        if data[0]!='done':self.b.put(('trade',data[1],0))
+def friendly(e):
+    if type(e)==ValueError and str(e).startswith(('Binance hata','Spot işlem','API ','Secret Key','İki alan','Çıkış','Önceki','Emir ')):return str(e)
+    return 'Kontrol başarısız. Anahtar ve Binance emirlerini doğrulayın.'
+def resume(keys,bus,stop):
+    raw=C.lock.read_bytes()
+    plan=json.loads(raw)
+    sym=plan['symbol'];cid=plan['listClientOrderId']
+    if not cid.startswith('AR') or not sym.endswith('USDT'):raise ValueError('Emir kaydını kontrol edin')
+    response=C.signed(keys,'orderList',origClientOrderId=cid)
+    if response['listClientOrderId']!=cid or response['symbol']!=sym:raise ValueError('Emir kimliği uyuşmuyor')
+    ids=[r['orderId'] for r in response['orders']]
+    if len(set(ids))!=3:raise ValueError('Emir sayısı beklenenden farklı')
+    while True:
+        state=C.status(keys,(sym,ids))
+        if state=='Açık':
+            bus.put(('trade',sym+' • İki satış açık. Yalnızca takip.',0))
+            if stop.wait(45):return
+        else:
+            if C.lock.exists() and C.lock.read_bytes()==raw:
+                C.log(sym+' '+state+' (doğrulandı)')
+                C.lock.unlink()
+            bus.put(('trade',sym+' • '+state+' • Oturum sona erdi.',0));return
+
+if __name__=='__main__':
+    app=QApplication(sys.argv);app.setStyle('Fusion');app.setFont(fnt(13));app.setStyleSheet(QSS)
+    mutex=QLockFile(str(C.folder/('test.lock' if '--test' in sys.argv else 'terminal.lock')))
+    handoff=len(sys.argv)==3 and sys.argv[1]=='--handoff' and re.fullmatch('ready-[0-9a-f]{32}',sys.argv[2])
+    if handoff:
+        (C.folder/sys.argv[2]).touch()
+    if not mutex.tryLock(75000 if handoff else 100):
+        if handoff:sys.exit(1)
+        QMessageBox.information(None,'AksoyRadar','Bir terminal zaten açık. Görev çubuğundan mevcut pencereye geçin.');sys.exit()
+    ico=QPixmap(48,48);ico.fill(QColor(BG));mark=Mark();mark.render(ico);app.setWindowIcon(QIcon(ico))
+    win=Terminal()
+    if '--test' in sys.argv:
+        win.setAttribute(Qt.WA_DontShowOnScreen);win.resize(1670,872);win.show()
+        def shot():
+            win.grab().scaledToWidth(1350,Qt.SmoothTransformation).save('work/screen.png')
+            for i in [1,2,0]:win.tab(i)
+            win.resize(1250,720)
+            QTimer.singleShot(500,small)
+        def small():
+            win.grab().scaledToWidth(1350,Qt.SmoothTransformation).save('work/small.png');app.quit()
+        QTimer.singleShot(15000,shot)
+    else:win.showMaximized()
+    app.exec()
+
+
+
