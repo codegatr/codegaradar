@@ -76,6 +76,20 @@ class Tests(unittest.TestCase):
             w.mov=[('TEST','USDT','Up',1,3,90,4,.01,55,123,10)]
             w.paintstrategy()
             self.assertEqual(w.candidates.rowCount(),1)
+            w.order=dict(symbol='TESTUSDT',workingPrice='10',pendingAbovePrice='11',pendingBelowStopPrice='9')
+            w.choose('TESTUSDT')
+            self.assertEqual(w.chart.levels,(9,10,11))
+            w.choose('OTHERUSDT')
+            self.assertIsNone(w.chart.levels)
+            self.assertFalse(w.pick.isHidden())
+            w.pick.click()
+            self.assertEqual(w.selected,'TESTUSDT')
+            w.frames['1h'].click()
+            self.assertEqual(w.inter.currentText(),'1h')
+            w.order={}
+            w.orderdisplay()
+            self.assertIsNone(w.chart.levels)
+            self.assertTrue(w.rangebar.isHidden())
             w.close()
 
     def test_report(self):

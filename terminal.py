@@ -50,6 +50,8 @@ def fill(t,records):
             s,c=entry if isinstance(entry,tuple) else (entry,T)
             it=QTableWidgetItem(s);it.setForeground(QColor(c));it.setToolTip(s)
             if not j:it.setFont(fnt(12,True))
+            if j==1 and s=='İzle':
+                it.setText('●  İzle');it.setFont(fnt(12,True));it.setBackground(QColor('#12363a'))
             t.setItem(i,j,it)
         if sel and t.item(i,0).text()==sel:t.selectRow(i)
     t.verticalScrollBar().setValue(pos);t.setUpdatesEnabled(True)
@@ -64,10 +66,85 @@ class Mark(QWidget):
         p.drawArc(QRectF(11,11,22,22),38*16,284*16)
         p.drawLine(QPointF(22,22),QPointF(40,14))
         p.setPen(Qt.NoPen);p.setBrush(QColor(A));p.drawEllipse(QPointF(22,22),4,4)
-class Orbit(QWidget):
+class Quote(QWidget):
+    """Clickable 24-hour trace with hourly close samples."""
+    def __init__(self,symbol,accent,choose):
+        super().__init__();self.symbol=symbol;self.accent=accent;self.choose=choose
+        self.points=[];self.tick=None;self.active=False
+        self.setFixedHeight(66);self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(symbol+'  •  24 saatlik değişim ve saatlik kapanışlar  •  Grafiği aç')
+    def mouseReleaseEvent(self,e):
+        if e.button()==Qt.LeftButton:self.choose(self.symbol)
+    def enterEvent(self,e):self.update()
+    def leaveEvent(self,e):self.update()
+    def paintEvent(self,e):
+        p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
+        w=self.width();a=self.accent
+        g=QLinearGradient(0,0,w*.8,60);g.setColorAt(0,QColor('#28'+a[1:]));g.setColorAt(1,QColor('#0f1b2b'))
+        p.setBrush(g);p.setPen(pen(a if self.active or self.underMouse() else '#26394d'))
+        p.drawRoundedRect(QRectF(.6,.6,w-1.2,64.8),11,11)
+        p.setFont(fnt(12,True));p.setPen(pen(a));p.drawText(14,24,self.symbol[:-4])
+        p.setPen(pen(SUB));p.setFont(fnt(10));p.drawText(46,24,'/ USDT')
+        p.setFont(fnt(18,True));p.setPen(pen(T));p.drawText(14,49,fmt(self.tick[3]) if self.tick else '—')
+        if not self.tick:return
+        d=self.tick[10];c=color(d)
+        p.setPen(pen(c));p.setFont(fnt(12,True));p.drawText(QRectF(w-90,7,77,22),Qt.AlignRight|Qt.AlignVCenter,pct(d))
+        if len(self.points)<2:return
+        v=self.points[:-1]+[self.tick[3]];lo=min(v);span=max(v)-lo or 1
+        left=119;right=w-14
+        path=QPainterPath()
+        for i,price in enumerate(v):
+            x=left+(right-left)*i/(len(v)-1);y=51-20*(price-lo)/span
+            if i:path.lineTo(x,y)
+            else:path.moveTo(x,y)
+        p.setPen(pen(c,1.6));p.setBrush(Qt.NoBrush);p.drawPath(path)
+        path.lineTo(right,62);path.lineTo(left,62);path.closeSubpath()
+        fill=QLinearGradient(0,30,0,62);fill.setColorAt(0,QColor('#45'+c[1:]));fill.setColorAt(1,QColor('#00'+c[1:]))
+        p.fillPath(path,fill);p.setBrush(QColor(c));p.drawEllipse(QPointF(right,y),2,2)
+
+class Breadth(QWidget):
     def __init__(self):
-        super().__init__();self.data=[];self.setMinimumHeight(120);self.setMaximumHeight(190);self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
-        self.setToolTip('Her nokta, işlem hızı yüksek bir çifttir. Merkeze yakınlık işlem hızını, renk fiyat yönünü gösterir.')
+        super().__init__();self.setFixedHeight(36);self.data=[]
+        self.setToolTip('Güncel Spot paritelerinin 24 saatlik fiyat yönü')
+    def paintEvent(self,e):
+        p=QPainter(self);p.setFont(fnt(11,True));w=self.width()
+        n=len(self.data);up=sum(x[10]>0 for x in self.data);down=sum(x[10]<0 for x in self.data)
+        p.setPen(pen(A));p.drawText(0,14,'▲ '+str(up)+' yükselen')
+        p.setPen(pen(SUB));p.drawText(QRectF(0,0,w,20),Qt.AlignCenter,'24 sa')
+        p.setPen(pen(R));p.drawText(QRectF(0,0,w,20),Qt.AlignRight|Qt.AlignVCenter,str(down)+' düşen ▼')
+        p.fillRect(0,24,w,4,QColor('#33485c'))
+        if n:
+            p.fillRect(0,24,round(w*up/n),4,QColor(A));p.fillRect(w-round(w*down/n),24,round(w*down/n),4,QColor(R))
+
+class RangeLine(QWidget):
+    def __init__(self):
+        super().__init__();self.setFixedHeight(53);self.levels=None
+        self.setToolTip('Daire son fiyatı, dikey çizgi alış limitini gösterir. Yerel plan seviyeleridir.')
+    def paintEvent(self,e):
+        if not self.levels:return
+        stop,entry,target,px=self.levels
+        p=QPainter(self);p.setRenderHint(QPainter.Antialiasing);w=self.width()
+        def pos(n):return 6+(w-12)*max(0,min(1,(n-stop)/(target-stop)))
+        x=pos(entry);m=pos(px)
+        p.setPen(pen(R,4));p.drawLine(QPointF(6,24),QPointF(x,24))
+        p.setPen(pen(A,4));p.drawLine(QPointF(x,24),QPointF(w-6,24))
+        p.setPen(pen(T,1.5));p.drawLine(QPointF(x,16),QPointF(x,32))
+        p.setBrush(QColor(T));p.setPen(pen(BG,2));p.drawEllipse(QPointF(m,24),5.5,5.5)
+        p.setFont(fnt(11,True));p.setPen(pen(SUB));p.drawText(QRectF(x-40,0,80,15),Qt.AlignCenter,'Alış limiti')
+        p.setPen(pen(R));p.drawText(1,46,'Stop '+fmt(stop))
+        p.setPen(pen(A));p.drawText(QRectF(0,33,w,18),Qt.AlignRight|Qt.AlignVCenter,'Hedef '+fmt(target))
+
+
+class Orbit(QWidget):
+    def mouseReleaseEvent(self,e):
+        if e.button()!=Qt.LeftButton:return
+        for rect,symbol in self.links:
+            if rect.contains(e.position()):self.choose(symbol);break
+    def mouseMoveEvent(self,e):
+        self.setCursor(Qt.PointingHandCursor if any(r.contains(e.position()) for r,s in self.links) else Qt.ArrowCursor)
+    def __init__(self,choose):
+        super().__init__();self.data=[];self.choose=choose;self.links=[];self.setMouseTracking(True);self.setMinimumHeight(120);self.setMaximumHeight(190);self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
+        self.setToolTip('Kutular en hızlı dört çiftin son ölçümdeki değişimini gösterir. Grafiğe geçmek için tıklayın. Merkeze yakınlık işlem hızını, renk fiyat yönünü gösterir.')
     def paintEvent(self,_):
         p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
         w,h=self.width(),self.height();r=min(h*.47,w*.29);origin=QPointF(w*.5,h*.5)
@@ -93,13 +170,21 @@ class Orbit(QWidget):
         num=sum(x[2] in ('Yukarı','Aşağı','Yoğun') for x in self.data)
         p.setPen(pen(T));p.setFont(fnt(22,True));p.drawText(QRectF(-36,-22,72,29),Qt.AlignCenter,str(num) if dots else '—')
         p.setPen(pen(SUB));p.setFont(fnt(10));p.drawText(QRectF(-37,4,74,19),Qt.AlignCenter,'HAREKET')
+        self.links=[]
         for i,x in enumerate(dots[:4]):
             side=-1 if i%2==0 else 1;y=(-1 if i<2 else 1)*r*.62
-            p.setPen(pen(color(x[4])));p.setFont(fnt(10,True));p.drawText(QRectF(side*(w*.5-36)-36,y-10,72,20),Qt.AlignCenter,x[0][:11])
+            col=color(x[4]);width=w*.5-r-5
+            bounds=QRectF(-w*.5 if side<0 else r+5,y-18,width,36)
+            self.links.append((bounds.translated(origin),x[0]))
+            p.setBrush(QColor('#131f30'));p.setPen(pen('#22354a'));p.drawRoundedRect(bounds.adjusted(1,0,-1,0),7,7)
+            p.setPen(pen(T));p.setFont(fnt(10,True))
+            p.drawText(bounds.adjusted(2,0,-2,-15),Qt.AlignCenter,p.fontMetrics().elidedText(x[0],Qt.ElideRight,int(width-8)))
+            p.setPen(pen(col));p.setFont(fnt(10))
+            p.drawText(bounds.adjusted(0,14,0,0),Qt.AlignCenter,pct(x[4]))
 class Chart(QWidget):
     def __init__(self):
         super().__init__();self.setMinimumHeight(138);self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
-        self.bars=[];self.n=65;self.mouse=None;self.setMouseTracking(True);self.ema=True;self.volume=True;self.msg='Mumlar yükleniyor…'
+        self.levels=None;self.bars=[];self.n=65;self.mouse=None;self.setMouseTracking(True);self.ema=True;self.volume=True;self.msg='Mumlar yükleniyor…'
     def wheelEvent(self,e):
         self.n=max(20,min(108,self.n+(-6 if e.angleDelta().y()>0 else 6)));self.update()
     def mouseMoveEvent(self,e):self.mouse=e.position();self.update()
@@ -108,7 +193,9 @@ class Chart(QWidget):
         p=QPainter(self);p.setFont(fnt(11));p.setPen(pen(SUB))
         if not self.bars:p.drawText(self.rect(),Qt.AlignCenter,self.msg);return
         bars=self.bars[-self.n:];n=len(bars);w=self.width()-80;h=self.height()-23;top=26
-        low=min(float(b[3]) for b in bars);high=max(float(b[2]) for b in bars);rng=max(1e-12,high-low);low-=rng*.06;high+=rng*.06
+        low=min(float(b[3]) for b in bars);high=max(float(b[2]) for b in bars);rng=max(1e-12,high-low)
+        if self.levels:low=min(low,self.levels[0]);high=max(high,self.levels[2])
+        rng=max(rng,high-low);low-=rng*.07;high+=rng*.07
         bottom=h*.8 if self.volume else h
         def y(v):return top+(high-float(v))*(bottom-top)/(high-low)
         def x(i):return (i+.5)*w/n
@@ -116,6 +203,12 @@ class Chart(QWidget):
         for j in range(5):
             v=low+j*(high-low)/4;p.setPen(pen(LINE));line(0,y(v),w,y(v));p.setPen(pen(SUB));p.drawText(QPointF(w+6,y(v)+4),fmt(v)[:11])
             i=round((n-1)*j/4);p.setPen(pen(LINE));line(x(i),top,x(i),h);p.setPen(pen(SUB));p.drawText(QPointF(max(0,x(i)-16),h+17),time.strftime('%H:%M' if bars[i][6]-bars[i][0]<3600000 else '%d/%m',time.localtime(bars[i][0]/1000)))
+        if self.levels:
+            stop,base,target=self.levels
+            for a,b,c in [(target,base,A),(base,stop,R)]:
+                p.fillRect(QRectF(0,y(a),w,y(b)-y(a)),QColor('#0c'+c[1:]))
+            for point,c in zip(self.levels,(R,B,A)):
+                q=pen(c);q.setStyle(Qt.DashLine);p.setPen(q);line(0,y(point),w,y(point))
         peak=max(float(b[7]) for b in bars) or 1;cw=max(1,w/n*.66)
         for i,b in enumerate(bars):
             o,hi,lo,c=map(float,b[1:5]);col=A if c>=o else R;p.setPen(pen(col))
@@ -135,6 +228,14 @@ class Chart(QWidget):
             p.restore()
         v=float(bars[-1][4]);col=A if v>=float(bars[-1][1]) else R
         q=pen(col);q.setStyle(Qt.DashLine);p.setPen(q);line(0,y(v),w,y(v));p.fillRect(QRectF(w,y(v)-9,80,18),QColor(col));p.setPen(pen(BG));p.drawText(QPointF(w+5,y(v)+4),fmt(v))
+        if self.levels:
+            previous=top-16
+            for price,c,title in zip(reversed(self.levels),(A,B,R),('HEDEF','LİMİT','STOP')):
+                cy=max(previous+17,y(price));previous=cy
+                p.setFont(fnt(10,True));p.setPen(pen(c));p.setBrush(QColor('#101f30'))
+                p.drawRoundedRect(QRectF(1,cy-8,115,16),4,4)
+                p.drawText(QPointF(6,cy+3.5),title+'   '+fmt(price))
+            p.setFont(fnt(11))
         i=n-1
         if self.mouse and self.mouse.x()<w:
             i=min(n-1,max(0,int(self.mouse.x()*n/w)));p.setPen(pen(SUB));line(x(i),top,x(i),h);line(0,self.mouse.y(),w,self.mouse.y())
@@ -153,6 +254,8 @@ QLineEdit:focus{border:1px solid #52efc1}
 QComboBox QAbstractItemView{background:#18283e;selection-background-color:#264461}
 QTableWidget{border:0;background:#101a29;selection-background-color:#1c3a46;selection-color:#efffff;outline:0}
 QTableWidget::item{border-bottom:1px solid #1b2a3e;padding:0 3px}
+QTableWidget::item:hover{background:#1b3247}
+QPushButton#main:hover{background:#86ffdc}
 QHeaderView::section{padding:6px 2px;color:#94aac4;background:#142134;border:0;font-weight:600}
 QScrollBar:vertical{background:#122035;width:6px}
 QScrollBar::handle:vertical{background:#39526b;min-height:30px;border-radius:3px}
@@ -279,16 +382,15 @@ class Terminal(QWidget):
         head.addWidget(btn('Yenile',self.refresh))
         head.addWidget(btn('Ayarlar',lambda:self.tab(1)))
         self.strip=box(None,True,10);self.top.addLayout(self.strip)
-        self.tickers={}
-        for s in ('BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT'):
-            q=card(self.strip,1,9);v=label('—',15,T,True);delta=label('—',12,A,True)
-            row(q,label(s[:-4],12,SUB,True),v,None,delta,gap=5)
-            self.tickers[s]=(v,delta)
+        self.tickers={};self.nexttrace=0
+        for s,c in zip(('BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT'),('#ffad54','#90a6ff','#bc95ff','#ffd25d')):
+            self.tickers[s]=Quote(s,c,self.choose);self.strip.addWidget(self.tickers[s],1)
         body=box(None,True,10);self.top.addLayout(body,1)
         left=card(body,26,12);center=QWidget();mid=box(center,False,10);body.addWidget(center,49);right=card(body,26,14)
         self.pulsecount=label('—',11,SUB)
         row(left,label('Piyasa',18,T,True),None,self.pulsecount)
-        self.orbit=Orbit();left.addWidget(self.orbit,2)
+        self.orbit=Orbit(self.choose);left.addWidget(self.orbit,2)
+        self.breadth=Breadth();left.addWidget(self.breadth)
         self.search=QLineEdit();self.search.setPlaceholderText('Parite ara');self.search.setClearButtonEnabled(True)
         self.scope=combo(['Tümü','USDT','TRY','Ani hareket','Favoriler'],self.cfg.get('scope'))
         row(left,self.search,self.scope)
@@ -304,17 +406,23 @@ class Terminal(QWidget):
         ch=card(mid,57,14)
         self.pair=label('',19,T,True);self.fav=btn('☆',self.star);self.fav.setFixedWidth(36)
         self.inter=combo(['1m','5m','15m','1h','4h'],self.cfg.get('tf','15m'));self.inter.currentTextChanged.connect(self.changeframe)
-        row(ch,self.pair,self.fav,None,label('Mum aralığı',12,SUB),self.inter)
+        self.inter.hide();self.frames={}
+        for i in range(self.inter.count()):
+            tf=self.inter.itemText(i);b=btn(tf,lambda t=tf:self.inter.setCurrentText(t));b.setFixedWidth(41);self.frames[tf]=b
+        row(ch,self.pair,self.fav,None,*self.frames.values(),gap=4)
         self.price=label('—',27,T,True);self.delta=label('—',13,A,True)
         row(ch,self.price,self.delta,None,label('EMA 9',12,G),label('EMA 21',12,B))
         self.chart=Chart();ch.addWidget(self.chart,1)
-        self.info=label('Grafiği büyütmek için fare tekerleğini kullanın.',11,SUB);ch.addWidget(self.info)
-        st=card(mid,43,12)
+        self.focus=btn('Büyüt  ↗',self.expandchart)
+        self.focus.setFixedWidth(75)
+        self.info=label('Grafiği büyütmek için fare tekerleğini kullanın.',11,SUB);row(ch,self.info,None,self.focus)
+        st=card(mid,43,12);self.scanpanel=st.parentWidget()
         self.mode=combo(['Strateji','Sadece sinyaller','Emir günlüğü','Sanal test','Hızlı hareketler'])
         self.mode.currentIndexChanged.connect(self.paintstrategy)
         self.scnt=label('—',12,SUB)
         row(st,label('Tarama',17,T,True),self.scnt,None,self.mode)
         self.candidates=table(['Parite','Durum','1 sa %','RSI','Hacim ×','Fark %'])
+        self.candidates.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents)
         self.candidates.cellClicked.connect(self.candidate);st.addWidget(self.candidates,1)
         self.sstat=label('Strateji taranıyor…',11,SUB);st.addWidget(self.sstat)
         self.tabs=[]
@@ -329,12 +437,17 @@ class Terminal(QWidget):
             scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             page=QWidget();l=box(page,gap=10,m=3);scroll.setWidget(page);self.stack.addWidget(scroll);self.pages.append(l)
         l,settings,api,orderspage=self.pages;self.initorders(orderspage)
-        self.ordername=label('Yerel emir planı',17,T,True);l.addWidget(self.ordername)
+        self.planbox=card(l,0,10)
+        self.planbox.parentWidget().setStyleSheet('QFrame#panel{background:#112339;border:1px solid #25425a;border-radius:10px}')
+        self.ordername=label('Yerel emir planı',16,T,True);self.movevalue=label('',15,A,True)
+        row(self.planbox,self.ordername,None,self.movevalue)
+        self.rangebar=RangeLine();self.planbox.addWidget(self.rangebar)
         self.orderval=[]
-        for name in ('Alış limiti','Son fiyat','Hedef','Stop tetikleyicisi','Satış miktarı'):
+        for name in ('Alış limiti','Son fiyat','Satış miktarı'):
             v=label('—',14,A if name=='Hedef' else R if name.startswith('Stop') else T,True);self.orderval.append(v)
-            row(l,label(name,13,SUB),None,v)
-        self.dist=label('',12,B);self.dist.setWordWrap(True);l.addWidget(self.dist)
+            row(self.planbox,label(name,13,SUB),None,v)
+        self.dist=label('',12,B);self.dist.setWordWrap(True);self.planbox.addWidget(self.dist)
+        self.planbox.setSpacing(6)
         self.pick=btn('Grafikte göster',lambda:self.choose(self.order.get('symbol','BTCUSDT')));l.addWidget(self.pick)
         l.addWidget(label('Oturum sınırları',15,T,True))
         self.amount=combo(['6.00','6.50','7.00','7.49'],self.cfg.get('amount','7.49'))
@@ -387,6 +500,17 @@ class Terminal(QWidget):
         self.first=True;self.tab(3 if self.testmode else 0);self.budget();self.preferences();self.choose(self.selected);self.guard()
         self.timer=QTimer(self);self.timer.timeout.connect(self.step);self.timer.start(300)
 
+    def expandchart(self):
+        enlarged=self.scanpanel.isVisible()
+        self.scanpanel.setVisible(not enlarged)
+        self.focus.setText('Daralt  ↙' if enlarged else 'Büyüt  ↗')
+    def resizeEvent(self,e):
+        super().resizeEvent(e)
+        if hasattr(self,'market'):
+            compact=e.size().width()<1330
+            self.market.setColumnHidden(2,compact)
+            self.market.setColumnWidth(0,89 if compact else 101)
+            self.orbit.setMaximumHeight(120 if e.size().height()<760 else 190)
     def showreport(self):
         if self.reportwin is None:self.reportwin=ProfitReport(self,self.cfg.get('hide',False))
         if self.cfg.get('hide'):self.reportwin.mask.setChecked(True)
@@ -478,19 +602,37 @@ class Terminal(QWidget):
         except Exception:self.order={}
     def orderdisplay(self):
         o=self.order;symbol=o.get('symbol');v=self.tick.get(symbol)
-        self.ordername.setText((symbol+'   /   Yerel plan') if symbol else 'Bekleyen kayıt yok')
+        self.ordername.setText(symbol if symbol else 'Bekleyen kayıt yok')
         self.pick.setEnabled(bool(symbol))
         def num(k):
             try:return float(o[k])
             except Exception:return None
         px=v[3] if v else None;base=num('workingPrice')
-        for j,(q,n) in enumerate(zip(self.orderval,[base,px,num('pendingAbovePrice'),num('pendingBelowStopPrice'),num('pendingQuantity')])):
-            q.setText('•••' if j==4 and self.cfg.get('hide') else fmt(n))
-        self.dist.setText(('Limite göre '+pct(100*(px/base-1))+'  •  Gerçekleşme teyidi değildir.') if base and px else 'Açık emirleri Binance üzerinden doğrulayın.')
+        stop,target=num('pendingBelowStopPrice'),num('pendingAbovePrice')
+        valid=bool(stop and target and base and stop<base<target)
+        self.rangebar.levels=(stop,base,target,px or base) if valid else None
+        self.rangebar.setVisible(valid and bool(px));self.rangebar.update()
+        move=100*(px/base-1) if px and base else None
+        self.movevalue.setText(pct(move) if move is not None else '')
+        self.movevalue.setStyleSheet('color:'+color(move))
+        self.chart.levels=(stop,base,target) if valid and symbol==self.selected else None
+        self.chart.update()
+        self.pick.setText(('Grafikte göster   •   '+symbol) if symbol!=self.selected and symbol else 'Plan grafikte')
+        self.pick.setVisible(bool(symbol and symbol!=self.selected))
+        for i in range(2,5):
+            layout=self.planbox.itemAt(i).layout()
+            for j in (0,2):layout.itemAt(j).widget().setVisible(bool(symbol))
+        for j,(q,n) in enumerate(zip(self.orderval,[base,px,num('pendingQuantity')])):
+            q.setText('•••' if j==2 and self.cfg.get('hide') else fmt(n))
+        self.dist.setText('Yerel plan   •   Değişim alış limitine göredir.' if base and px else (('Stop '+fmt(stop)+'   /   Hedef '+fmt(target)) if valid else 'Açık emirleri üstteki sayaçtan kontrol edin.'))
     def star(self):
         self.selwatch.symmetric_difference_update({self.selected});self.fav.setText('★' if self.selected in self.selwatch else '☆');self.filter()
     def choose(self,s):
         self.selected=s
+        for symbol,q in self.tickers.items():q.active=symbol==s;q.update()
+        for frame,b in self.frames.items():
+            b.setStyleSheet('background:#18433f;color:#72f8ce;border-color:#2c7568;padding:1px' if frame==self.inter.currentText() else 'background:transparent;border:none;color:#9ab0c7;padding:1px')
+        self.orderdisplay()
         if self.ordermode.currentIndex():self.again()
         self.pair.setText(s);self.fav.setText('★' if s in self.selwatch else '☆')
         self.chart.bars=[];self.chart.msg='Mumlar yükleniyor…';self.chart.update();self.nextchart=0;self.updateprice()
@@ -514,7 +656,7 @@ class Terminal(QWidget):
         if not hasattr(self,'candidates'):return
         mode=self.mode.currentIndex();tbl=self.candidates
         if mode==4:
-            tbl.setColumnCount(6);tbl.setHorizontalHeaderLabels(['Parite','Süre','Fiyat %','İşlem/dk','Hız ×','Makas %'])
+            tbl.setColumnCount(6);tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents);tbl.setHorizontalHeaderLabels(['Parite','Süre','Fiyat %','İşlem/dk','Hız ×','Makas %'])
             rows=[x for x in self.mov if (x[8] or 0)>=40 and x[5] is not None]
             rows.sort(key=lambda x:(abs(x[4])/x[8],x[5]),reverse=True)
             fill(tbl,[[x[0],f'{x[8]:.0f} sn',(pct(x[4]),color(x[4])),f'{x[5]:.0f}',f'{x[6]:.1f}×' if x[6] else '—',f'{x[7]:.3f}' if x[7]!=None else '—'] for x in rows])
@@ -522,7 +664,7 @@ class Terminal(QWidget):
             return
         self.sstat.setText('Kapanmış 15 dk mumlar    •    '+self.scanstamp)
         if mode in [2,3]:
-            tbl.setColumnCount(1);tbl.setHorizontalHeaderLabels(['Yerel günlük  •  TSİ' if mode==2 else 'Sanal karşılaştırma  •  Gerçek hesap verisi içermez'])
+            tbl.setColumnCount(1);tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.Stretch);tbl.setHorizontalHeaderLabels(['Yerel günlük  •  TSİ' if mode==2 else 'Sanal karşılaştırma  •  Gerçek hesap verisi içermez'])
             lines=[]
             try:
                 if mode==2:
@@ -536,7 +678,7 @@ class Terminal(QWidget):
                     lines=[l for l in path.read_text(encoding='utf-8-sig').splitlines() if l]
             except Exception:pass
             fill(tbl,[[l] for l in lines] or [['Henüz kayıt yok']]);return
-        tbl.setColumnCount(6);tbl.setHorizontalHeaderLabels(['Parite','Durum','1 sa %','RSI','Hacim ×','Makas %'])
+        tbl.setColumnCount(6);tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents);tbl.setHorizontalHeaderLabels(['Parite','Durum','1 sa %','RSI','Hacim ×','Makas %'])
         rows=C.ranked_signals(self.strategy)
         fill(tbl,[[x[0],(x[5],A if x[5]=='İzle' else SUB),(pct(x[6]),color(x[6])),f'{x[7]:.1f}',f'{x[8]:.2f}',f'{x[4]:.3f}'] for x in rows if mode==0 or x[5]=='İzle'])
     def refresh(self):
@@ -554,6 +696,8 @@ class Terminal(QWidget):
         self.accept.setEnabled(not blocked and self.stack.currentIndex()==0 and C.vault.exists())
         self.halt.setEnabled(self.trading and not self.stop.is_set());self.halt.setText('Takibi durdur' if self.recovering else 'Yeni alımları durdur')
         self.amount.setEnabled(not self.trading);self.orders.setEnabled(not self.trading)
+        self.accept.setVisible(not self.trading)
+        self.halt.setVisible(self.trading)
         self.accept.setText('Devam Et  •  Emir kontrolü' if C.lock.exists() else 'Devam Et  •  Gerçek işlem')
         if self.old:self.notice.setText('Önceki sürüm açık. Bu ekran izleme modunda.')
         elif not self.trading and not C.vault.exists():self.notice.setText('API sekmesinde bağlantıyı test edip kaydedin.')
@@ -646,14 +790,20 @@ class Terminal(QWidget):
                 self.net.setText('●  CANLI VERİ' if v else '●  VERİ YOK');self.net.setStyleSheet('color:'+(A if v else R))
                 self.filter();self.updateprice();self.orderdisplay()
                 if self.mode.currentIndex()==4:self.paintstrategy()
-                for s,(value,d) in self.tickers.items():
-                    x=self.tick.get(s);value.setText(fmt(x[3]) if x else '—');d.setText(pct(x[10]) if x else '—');d.setStyleSheet('color:'+color(x[10] if x else 0))
+                self.breadth.data=self.mov;self.breadth.update()
+                for symbol,q in self.tickers.items():
+                    q.tick=self.tick.get(symbol);q.update()
+            elif kind=='traces':
+                self.nexttrace=now+300
+                for symbol,q in self.tickers.items():
+                    q.points=(v or {}).get(symbol,[]);q.update()
             elif kind=='strategy':
                 self.nextstrategy=now+(err or int(self.cadence.currentText()))
                 self.strategy=v[1] if v else [];new={x[0] for x in self.strategy if x[5]=='İzle'}
                 if v and not self.first and new-self.lastsignal and self.cfg.get('beep'):QApplication.beep()
                 if v:self.lastsignal=new;self.first=False
-                self.scnt.setText(f'{len(self.strategy)} çift   /   {len(new)} sinyal')
+                self.scnt.setText(f'{len(self.strategy)} çift    •    {len(new)} sinyal')
+                self.scnt.setStyleSheet('color:'+(A if new else SUB)+';font-weight:600')
                 self.sstat.setText('Kapanmış 15 dk mumlar    •    '+stamp if v else 'Strateji verisi yok • Yeniden denenecek')
                 self.scanstamp=stamp if v else 'Veri kesildi';self.titleinfo()
                 self.paintstrategy()
@@ -661,7 +811,7 @@ class Terminal(QWidget):
                 if v and v[:2]!=(self.selected,self.inter.currentText()):self.nextchart=0;continue
                 self.nextchart=now+(err or int(self.interval.currentText()))
                 self.chart.bars=v[2] if v else [];self.chart.msg='Grafik güncellenemedi';self.chart.update()
-                self.info.setText('Güncel mum dahil    •    Tekerlekle yakınlaştır    •    '+stamp if v else 'Veri alınamadı')
+                self.info.setText('Güncel mum   •   Tekerlekle yakınlaştır   •   '+stamp if v else 'Veri alınamadı')
             elif kind in ('orders','history'):
                 history=kind=='history'
                 if v and v[0]!=self.refreshid:continue
@@ -694,8 +844,9 @@ class Terminal(QWidget):
             elif kind=='trade':
                 if 'gönderildi' in v:self.nextopen=0
                 msg='Hesap doğrulandı. Sinyal bekleniyor.' if self.cfg.get('hide') and 'USDT serbest' in v else v
-                self.notice.setText(msg);self.foot.setText(msg)
+                self.notice.setText(msg);self.foot.setText('Oturum açık   •   Binance Spot')
             elif kind=='done':
+                if not self.lastfailure:self.foot.setText(self.notice.text())
                 self.nextopen=0
                 self.trading=False;self.recovering=False;self.stack.widget(2).setEnabled(True);self.testbtn.setEnabled(True);self.guard()
         self.clock.setText(time.strftime('%d.%m.%Y    %H:%M:%S'))
@@ -704,7 +855,10 @@ class Terminal(QWidget):
             self.nextlegacy=now+12;self.launch('legacy',C.legacy)
         if now>=self.nextlocal:
             self.nextlocal=now+4;previous=self.order;self.orderread();self.orderdisplay()
-            if previous!=self.order:self.nextopen=0
+            if previous!=self.order:
+                self.nextopen=0
+                if self.order.get('symbol') and self.order.get('listClientOrderId')!=previous.get('listClientOrderId'):
+                    self.choose(self.order['symbol'])
             if not self.trading and self.foot.text()=='Yükleniyor…':self.foot.setText('Yerel izleme    /    Emirler Binance üzerinden doğrulanmalıdır.')
             self.guard()
         if self.openstamp and now-self.openstamp>40:
@@ -715,6 +869,9 @@ class Terminal(QWidget):
             self.net.setText('API sınırı • Bekliyor');return
         if now>=self.nextopen:self.queryorders()
         if now>=self.nextorders and self.ordermode.currentIndex() and self.stack.currentIndex()==3:self.queryorders(True)
+        if now>=self.nexttrace:
+            symbols=tuple(self.tickers)
+            self.launch('traces',lambda:{s:[float(b[4]) for b in C.get('klines',symbol=s,interval='1h',limit=25)] for s in symbols})
         if now>=self.nextmarket:self.launch('market',self.feed.fetch)
         if now>=self.nextstrategy:self.launch('strategy',C.scan)
         if now>=self.nextchart:

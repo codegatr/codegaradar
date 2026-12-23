@@ -27,7 +27,7 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-2.3.1.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-2.4.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
  
 ## Hızlı hareketler
 
@@ -45,3 +45,9 @@ Rapor yerel bot günlüğündeki emir kimliklerini Binance Spot gerçekleşmeler
 
 Coin cinsinden ödenen ücretler işlem fiyatından USDT karşılığıyla gösterilir. Üçüncü bir varlıkla ödenen ücretler veya parite başına 1000 gerçekleşme sınırına ulaşılması gibi durumlarda ilgili sonuç dışarıda bırakılır ve kısmi rapor uyarısı gösterilir.
 Her alım öncesinde seçili tutar ve 0,02 USDT pay için yeterli serbest bakiye aranır. Bağlantı testi tek başına alım gücünü doğrulamaz.
+
+## Grafik ve piyasa görünümü
+
+Üst kartlar, saatlik fiyat örneklerini ve 24 saatlik değişimi gösterir. Bir karta veya radarın yanındaki dört pariteden birine tıklayarak grafiğini açın. Radar kutularındaki yüzdeler son kısa ölçümün fiyat değişimidir. Yükselen ve düşen sayıları, güncel fiyatı bulunan Spot paritelerinin 24 saatlik yönüne göre hesaplanır.
+
+Yeni bir yerel emir planı oluştuğunda grafik ilgili pariteye geçer. Stop, alış limiti ve hedef yalnızca bu paritenin grafiğinde gösterilir. Bu seviyeler plan değerleridir. Gerçekleşmeleri Emirler sekmesinden kontrol edin. Başka bir grafiğe geçtiğinizde sağdaki düğme sizi plana döndürür. Büyüt düğmesi alt tabloyu geçici olarak gizler.
