@@ -69,6 +69,16 @@ def calculate(symbol,trades,end,price,active):
     return dict(symbol=symbol,time=latest,spent=spent,received=received,fees=fees,
                 sold=sold,net=realized,qty=qty,active=active,mark=mark)
 
+def match_exit(item,orders,available):
+    # OCO legs share one quantity. Never add both exit orders.
+    sizes=[D(o['origQty'])-D(o['executedQty']) for o in orders if o['side']=='SELL']
+    if not sizes or not item['qty'] or available is None or min(sizes)<=0 or min(sizes)!=max(sizes) or available<max(sizes) or item['qty']<max(sizes):
+        item['mark']=None
+        return False
+    item['covered']=max(sizes)
+    if item['mark'] is not None:item['mark']*=item['covered']/item['qty']
+    return True
+
 def report():
     end=C.get('time')['serverTime']
     journal=C.folder/'islemler.txt'
@@ -79,6 +89,12 @@ def report():
     if not entries:return end,rows,warnings
     keys=C.load_keys(C.vault)
     opened=C.signed(keys,'openOrders')
+    balances={}
+    if opened:
+        try:
+            account=C.signed(keys,'account')
+            balances={b['asset']:D(b['free'])+D(b['locked']) for b in account['balances']}
+        except Exception:pass
     active={(r['symbol'],r['orderId']) for r in opened}
     try:prices={r['symbol']:D(r['price']) for r in C.get('ticker/price')}
     except Exception:prices={}
@@ -105,7 +121,11 @@ def report():
                 item=calculate(symbol,selected,end,prices.get(symbol),isopen)
                 if item:
                     rows.append(item)
-                    if isopen and item['mark'] is None:warnings.append(symbol+' için son fiyat yok.')
+                    if isopen:
+                        legs=[o for o in opened if o['symbol']==symbol and o['orderId'] in ids]
+                        if not match_exit(item,legs,balances.get(symbol[:-4])):
+                            warnings.append(symbol+' açık miktarı doğrulanamadı.')
+                        elif item['mark'] is None:warnings.append(symbol+' için son fiyat yok.')
             except Exception:
                 warnings.append(symbol+' maliyet veya komisyon bilgisi eksik.')
     return end,sorted(rows,key=lambda r:r['time'] or 0,reverse=True),warnings

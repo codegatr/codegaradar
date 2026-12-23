@@ -115,6 +115,28 @@ lock=folder/'kontrol.txt'
 def log(msg):
     with (folder/'islemler.txt').open('a',encoding='utf8') as f:f.write(time.strftime('%Y-%m-%d %H:%M:%S ')+msg+'\n')
 
+def stop_window(now=None):
+    now=time.time() if now is None else now
+    journal=folder/'islemler.txt'
+    if not journal.exists():return 0,0
+    times=[]
+    for line in journal.read_text(encoding='utf8').splitlines():
+        parts=line.split()
+        if len(parts)<4 or parts[3]!='Stop' or not parts[2].endswith('USDT'):continue
+        instant=time.mktime(time.strptime(line[:19],'%Y-%m-%d %H:%M:%S'))
+        if instant>now-86400:times.append(instant)
+    return len(times),sorted(times)[-2]+86400 if len(times)>=2 else 0
+
+def entry_pause():
+    try:count,until=stop_window()
+    except (ValueError,OSError,OverflowError):return 'İşlem günlüğü doğrulanamadı. Alımlar durdu.'
+    if until:return f'{count} stop / 24 sa • Yeni alım için en erken '+time.strftime('%d.%m %H:%M:%S',time.localtime(until))
+    return ''
+
+def require_entry():
+    message=entry_pause()
+    if message:raise ValueError('API • '+message)
+
 def signed(keys,path,method='GET',**kw):
     ts=get('time')['serverTime']
     q=urllib.parse.urlencode(dict(**kw,recvWindow=5000,timestamp=ts))
@@ -173,6 +195,7 @@ def execute(keys,row,event,amount='7.49'):
     if signed(keys,'openOrders',symbol=s):return
     check(keys,amount)
     if event.is_set() or not 0<=time.time()-row[-1][-1][6]/1000<900:return
+    require_entry()
     with lock.open('x',encoding='utf8') as f:f.write(json.dumps(order))
     log('Gönderim '+json.dumps(order))
     if event.is_set():
@@ -199,6 +222,7 @@ def status(keys,active):
 def trade(keys,event,out,max_orders=2,amount='7.49'):
     try:
         if max_orders not in (1,2) or lock.exists():raise ValueError('Önceki emri kontrol edin')
+        require_entry()
         free=check(keys,amount)
         out.put(('trade',f'ETKİN   •   {free:.2f} USDT serbest   •   Sinyal bekleniyor'))
         count=0

@@ -132,5 +132,44 @@ class Tests(unittest.TestCase):
             rights['enableWithdrawals']=True
             with self.assertRaises(ValueError):c.check(None,'6.00')
 
+    def test_stop_window(self):
+        import core as c
+        with TemporaryDirectory() as folder,patch.object(c,'folder',Path(folder)):
+            self.assertEqual(c.stop_window(),(0,0))
+            journal=Path(folder)/'islemler.txt'
+            journal.write_text('2025-01-01 10:00:00 ONEUSDT Stop\n2025-01-01 11:00:00 TWOUSDT Stop (ok)\n2025-01-01 12:00:00 XYZUSDT Hedef',encoding='utf8')
+            until=c.time.mktime(c.time.strptime('2025-01-02 10:00:00','%Y-%m-%d %H:%M:%S'))
+            self.assertEqual(c.stop_window(until-1),(2,until))
+            self.assertEqual(c.stop_window(until),(1,0))
+            with patch.object(c.time,'time',return_value=until-1),patch.object(c,'signed') as request:
+                with self.assertRaises(ValueError):c.require_entry()
+                request.assert_not_called()
+
+    def test_shared_exit_quantity(self):
+        import pnl
+        legs=[dict(side='SELL',origQty='9',executedQty='0')]*2
+        item=dict(qty=pnl.D(10),mark=pnl.D('-1'))
+        self.assertTrue(pnl.match_exit(item,legs,pnl.D('9')))
+        self.assertEqual(item['mark'],pnl.D('-0.9'))
+        self.assertFalse(pnl.match_exit(item,legs,pnl.D('8')))
+        self.assertIsNone(item['mark'])
+
+    def test_simple_view_and_no_key(self):
+        import sys
+        import terminal as t
+        app=t.QApplication.instance() or t.QApplication([])
+        with TemporaryDirectory() as folder,patch.object(t.C,'folder',Path(folder)),patch.object(t.C,'vault',Path(folder)/'missing'),patch.object(t.C,'lock',Path(folder)/'none'),patch.object(t.C,'legacy',return_value=False),patch.object(sys,'argv',['app','--test']):
+            w=t.Terminal()
+            w.timer.stop()
+            self.assertTrue(w.orbit.isHidden())
+            w.simple.click()
+            self.assertFalse(w.orbit.isHidden())
+            w.testmode=False
+            w.tab(0)
+            self.assertTrue(w.accept.isHidden())
+            w.openbtn.click()
+            self.assertEqual(w.stack.currentIndex(),2)
+            w.close()
+
 if __name__=='__main__':
     unittest.main()

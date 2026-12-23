@@ -27,7 +27,7 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-2.4.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-2.5.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
  
 ## Hızlı hareketler
 
@@ -51,3 +51,11 @@ Her alım öncesinde seçili tutar ve 0,02 USDT pay için yeterli serbest bakiye
 Üst kartlar, saatlik fiyat örneklerini ve 24 saatlik değişimi gösterir. Bir karta veya radarın yanındaki dört pariteden birine tıklayarak grafiğini açın. Radar kutularındaki yüzdeler son kısa ölçümün fiyat değişimidir. Yükselen ve düşen sayıları, güncel fiyatı bulunan Spot paritelerinin 24 saatlik yönüne göre hesaplanır.
 
 Yeni bir yerel emir planı oluştuğunda grafik ilgili pariteye geçer. Stop, alış limiti ve hedef yalnızca bu paritenin grafiğinde gösterilir. Bu seviyeler plan değerleridir. Gerçekleşmeleri Emirler sekmesinden kontrol edin. Başka bir grafiğe geçtiğinizde sağdaki düğme sizi plana döndürür. Büyüt düğmesi alt tabloyu geçici olarak gizler.
+
+## Sade görünüm ve alım molası
+
+Uygulama sade görünümle başlar. Ayrıntılı görünüm fiyat kartlarını ve radarı geri getirir. Alım sınırı düğmesi oturum ayarlarını açar. Bu bilgisayarda anahtar kaydı yoksa piyasa izlenebilir. Açık emirler ve kişisel rapor için bağlantı gerekir.
+
+Son 24 saatte bu bilgisayarın yerel bot günlüğüne iki veya daha fazla stop kaydedilmişse yeni alımlar durur. En erken yeniden başlama zamanı işlem panelinde görünür. Sürenin dolması kendi başına yeni bir oturum başlatmaz. Başka bilgisayarların kayıtları ve manuel işlemler bu sayaca dahil değildir. Önceden gönderilmiş emirler iptal edilmez. Bu önlem zararları sınırlamayı amaçlar ve kayıp miktarını garanti etmez.
+
+Özet, kayıtlı bot işlemleri için gerçekleşen net sonucu ve açık tahmini ayrı gösterir. Bağlı iki satışın miktarı bir kez sayılır. Tahminde, Spot bakiyesinin karşılayabildiği ve emirlerde doğrulanan kalan satış miktarı kullanılır. Kapsam dışında kalan küçük bakiyeler ve gelecek satış komisyonu dahil değildir. Veriler uyumsuzsa tahmin gösterilmez.

@@ -297,7 +297,7 @@ class ProfitReport(QWidget):
         self.headers=['Son işlem','Parite','Durum','Alış tutarı','Net satış','Ücret ≈','Net K/Z','Açık K/Z ≈']
         self.tbl=table(self.headers);section.addWidget(self.tbl,1)
         self.status=label('',13,G);self.status.setWordWrap(True);root.addWidget(self.status)
-        note=label('Net sonuç, satılan miktarın komisyon dahil maliyetine göre hesaplanır. Ücretleri tekrar düşmeyin. Açık K/Z, kalan miktarın son fiyatla tahminidir. Gelecek satış komisyonu hariçtir. Manuel işlemler ve diğer hesap hareketleri kapsam dışıdır.',12,SUB)
+        note=label('Net sonuç, satılan miktarın komisyon dahil maliyetine göre hesaplanır. Ücretleri tekrar düşmeyin. Açık K/Z, cüzdanda doğrulanan satış emri miktarının son fiyatla tahminidir. Gelecek satış komisyonu hariçtir. Manuel işlemler ve diğer hesap hareketleri kapsam dışıdır.',12,SUB)
         note.setWordWrap(True);root.addWidget(note)
         self.timer=QTimer(self);self.timer.timeout.connect(self.poll);self.timer.start(250)
         self.auto=QTimer(self);self.auto.timeout.connect(self.fetch);self.auto.start(60000)
@@ -377,10 +377,11 @@ class Terminal(QWidget):
         head.addWidget(label('CODEGA',20,T,True));head.addWidget(label('RADAR - BOT',20,A,True));head.addWidget(label('  '+updater.CURRENT+'    /    BINANCE SPOT',12,SUB,True));head.addStretch()
         self.net=label('●  Başlatılıyor',12,G,True);self.clock=label('',13,SUB,True)
         head.addWidget(self.net);head.addWidget(self.clock)
-        self.lastfailure=None;self.reportwin=None
+        self.lastfailure=None;self.reportwin=None;self.nextsummary=0;self.summarydata=None
         head.addWidget(btn('24 sa K/Z',self.showreport,'main'))
         head.addWidget(btn('Yenile',self.refresh))
-        head.addWidget(btn('Ayarlar',lambda:self.tab(1)))
+        self.simple=btn('Sade görünüm',self.toggle_simple)
+        head.addWidget(self.simple)
         self.strip=box(None,True,10);self.top.addLayout(self.strip)
         self.tickers={};self.nexttrace=0
         for s,c in zip(('BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT'),('#ffad54','#90a6ff','#bc95ff','#ffd25d')):
@@ -437,6 +438,18 @@ class Terminal(QWidget):
             scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             page=QWidget();l=box(page,gap=10,m=3);scroll.setWidget(page);self.stack.addWidget(scroll);self.pages.append(l)
         l,settings,api,orderspage=self.pages;self.initorders(orderspage)
+        overview=card(l,0,12)
+        overview.parentWidget().setStyleSheet('QFrame#panel{background:#11263a;border:1px solid #23465c;border-radius:12px}')
+        self.modebadge=label('',12,A,True);self.summarytime=label('',11,SUB)
+        row(overview,self.modebadge,None,self.summarytime)
+        metrics=box(None,True,8);overview.addLayout(metrics)
+        self.figures=[]
+        for title in ('Net 24 sa','Açık K/Z ≈'):
+            col=box(None,gap=3);metrics.addLayout(col,1)
+            col.addWidget(label(title,12,SUB))
+            value=label('—',19,T,True);col.addWidget(value);self.figures.append(value)
+        self.summarynote=label('',11,SUB);self.summarynote.setWordWrap(True);overview.addWidget(self.summarynote)
+        self.riskline=label('',12,G,True);self.riskline.setWordWrap(True);l.addWidget(self.riskline)
         self.planbox=card(l,0,10)
         self.planbox.parentWidget().setStyleSheet('QFrame#panel{background:#112339;border:1px solid #25425a;border-radius:10px}')
         self.ordername=label('Yerel emir planı',16,T,True);self.movevalue=label('',15,A,True)
@@ -449,14 +462,17 @@ class Terminal(QWidget):
         self.dist=label('',12,B);self.dist.setWordWrap(True);self.planbox.addWidget(self.dist)
         self.planbox.setSpacing(6)
         self.pick=btn('Grafikte göster',lambda:self.choose(self.order.get('symbol','BTCUSDT')));l.addWidget(self.pick)
-        l.addWidget(label('Oturum sınırları',15,T,True))
+        self.budgetbtn=btn('Oturum sınırları',self.togglebudget)
+        l.addWidget(self.budgetbtn)
+        self.budgetpanel=QWidget();l.addWidget(self.budgetpanel);limits=box(self.budgetpanel)
+        self.budgetpanel.hide()
         self.amount=combo(['6.00','6.50','7.00','7.49'],self.cfg.get('amount','7.49'))
         self.orders=combo(['1','2'],self.cfg.get('orders','2'))
-        row(l,label('Alım başına USDT',12,SUB),None,self.amount)
-        row(l,label('En çok alım',12,SUB),None,self.orders)
+        row(limits,label('Alım başına USDT',12,SUB),None,self.amount)
+        row(limits,label('En çok alım',12,SUB),None,self.orders)
         self.amount.currentTextChanged.connect(self.budget);self.orders.currentTextChanged.connect(self.budget)
         self.maxtext=label('',12,G,True);l.addWidget(self.maxtext)
-        self.disclose=label('Hedef +%4, stop −%2. İlk stopta yeni alım durur. Satış fiyatı garanti edilmez. Alımın tamamı kaybedilebilir.',12,SUB);self.disclose.setWordWrap(True);l.addWidget(self.disclose)
+        self.disclose=label('Hedef +%4  •  Stop −%2\nİlk stopta oturum biter. Zarar stopu aşabilir.',12,SUB);self.disclose.setWordWrap(True);l.addWidget(self.disclose)
         l.addStretch()
         self.notice=label('',12,G,True);self.notice.setWordWrap(True);right.addWidget(self.notice)
         self.accept=btn('Devam Et  •  Gerçek işlem',self.start,'main');self.accept.setMinimumHeight(41);right.addWidget(self.accept)
@@ -498,8 +514,18 @@ class Terminal(QWidget):
         self.interval.currentTextChanged.connect(self.preferences);self.cadence.currentTextChanged.connect(self.preferences)
         self.nextmarket=self.nextstrategy=self.nextchart=self.nextlocal=self.nextlegacy=0
         self.first=True;self.tab(3 if self.testmode else 0);self.budget();self.preferences();self.choose(self.selected);self.guard()
+        self.layout_mode()
         self.timer=QTimer(self);self.timer.timeout.connect(self.step);self.timer.start(300)
 
+    def layout_mode(self):
+        lite=self.cfg.get('simple',True)
+        self.simple.setText('Ayrıntılı görünüm' if lite else 'Sade görünüm')
+        for q in self.tickers.values():q.setVisible(not lite)
+        self.orbit.setVisible(not lite)
+        self.maxtext.setVisible(not lite or not self.budgetpanel.isHidden())
+    def toggle_simple(self):
+        self.cfg['simple']=not self.cfg.get('simple',True)
+        self.layout_mode();self.preferences()
     def expandchart(self):
         enlarged=self.scanpanel.isVisible()
         self.scanpanel.setVisible(not enlarged)
@@ -535,6 +561,7 @@ class Terminal(QWidget):
         self.refreshid+=1;self.nextopen=0;self.nextorders=0;self.pagecap=10
         self.ordersData=[];self.paintorders();self.orderStatus.setText('Binance yanıtı bekleniyor…')
     def showopen(self):
+        if not self.testmode and not C.vault.exists():self.tab(2);return
         self.ordermode.setCurrentIndex(0);self.tab(3);self.nextopen=0
     def queryorders(self,history=False):
         rev=self.refreshid;symbol=self.selected if history else ''
@@ -576,9 +603,14 @@ class Terminal(QWidget):
         p=(Path(sys.executable).parent if getattr(sys,'frozen',False) else Path.cwd()/'outputs')/n
         if p.exists():os.startfile(str(p))
         else:self.foot.setText(n+' bulunamadı.')
+    def togglebudget(self):
+        self.budgetpanel.setVisible(self.budgetpanel.isHidden());self.budgetlabel();self.layout_mode()
+    def budgetlabel(self):
+        self.budgetbtn.setText('Alım sınırı   •   '+self.orders.currentText()+' × '+self.amount.currentText()+' USDT   '+('▾' if self.budgetpanel.isHidden() else '▴'))
     def budget(self,*_):
+        self.budgetlabel()
         self.lastfailure=None
-        self.maxtext.setText('En çok %.2f USDT + komisyon'%(float(self.amount.currentText())*int(self.orders.currentText())))
+        self.maxtext.setText('Oturum toplamı ≤ %.2f USDT + ücret'%(float(self.amount.currentText())*int(self.orders.currentText())))
         self.preferences()
     def preferences(self,*_):
         if not hasattr(self,'switches'):return
@@ -590,6 +622,7 @@ class Terminal(QWidget):
             except OSError:self.foot.setText('Ayarlar kaydedilemedi.')
         if opts['hide']:self.teststatus.clear()
         self.orderdisplay()
+        self.render_summary()
         self.paintorders()
     def tab(self,i):
         self.stack.setCurrentIndex(i);self.guard()
@@ -602,6 +635,7 @@ class Terminal(QWidget):
         except Exception:self.order={}
     def orderdisplay(self):
         o=self.order;symbol=o.get('symbol');v=self.tick.get(symbol)
+        self.planbox.parentWidget().setVisible(bool(symbol))
         self.ordername.setText(symbol if symbol else 'Bekleyen kayıt yok')
         self.pick.setEnabled(bool(symbol))
         def num(k):
@@ -624,7 +658,9 @@ class Terminal(QWidget):
             for j in (0,2):layout.itemAt(j).widget().setVisible(bool(symbol))
         for j,(q,n) in enumerate(zip(self.orderval,[base,px,num('pendingQuantity')])):
             q.setText('•••' if j==2 and self.cfg.get('hide') else fmt(n))
-        self.dist.setText('Yerel plan   •   Değişim alış limitine göredir.' if base and px else (('Stop '+fmt(stop)+'   /   Hedef '+fmt(target)) if valid else 'Açık emirleri üstteki sayaçtan kontrol edin.'))
+        gap=(px/stop-1)*100 if valid and px else None
+        self.dist.setStyleSheet('color:'+(R if gap is not None and gap<=.5 else B))
+        self.dist.setText(('Stopa mesafe '+pct(gap)+'   •   Yerel plan') if gap is not None else (('Stop '+fmt(stop)+'   /   Hedef '+fmt(target)) if valid else 'Açık emirleri üstteki sayaçtan kontrol edin.'))
     def star(self):
         self.selwatch.symmetric_difference_update({self.selected});self.fav.setText('★' if self.selected in self.selwatch else '☆');self.filter()
     def choose(self,s):
@@ -682,7 +718,7 @@ class Terminal(QWidget):
         rows=C.ranked_signals(self.strategy)
         fill(tbl,[[x[0],(x[5],A if x[5]=='İzle' else SUB),(pct(x[6]),color(x[6])),f'{x[7]:.1f}',f'{x[8]:.2f}',f'{x[4]:.3f}'] for x in rows if mode==0 or x[5]=='İzle'])
     def refresh(self):
-        self.nextmarket=self.nextstrategy=self.nextchart=0;self.paintstrategy();self.again()
+        self.nextmarket=self.nextstrategy=self.nextchart=self.nextsummary=0;self.paintstrategy();self.again()
     def launch(self,kind,fn):
         if kind in self.busy:return
         self.busy.add(kind)
@@ -691,27 +727,59 @@ class Terminal(QWidget):
             except (C.Slow,C.Limit):self.bus.put((kind,None,300))
             except Exception:self.bus.put((kind,None,30))
         threading.Thread(target=work,daemon=True).start()
+    def render_summary(self):
+        available=C.vault.exists() or self.testmode
+        data=self.summarydata if available else None
+        self.summarytime.setText(pnl.stamp(data[0])[-8:] if data else '')
+        paused=C.entry_pause()
+        text='PİYASA İZLEME' if not available else ('EMİR TAKİBİ' if self.order and self.trading else 'EMİR KONTROLÜ' if self.order else 'YENİ ALIM KAPALI' if paused else 'OTURUM AÇIK' if self.trading else 'İZLEME')
+        self.modebadge.setText('●  '+text)
+        self.modebadge.setStyleSheet('color:'+(G if paused else A))
+        self.riskline.setVisible(bool(paused and available))
+        self.riskline.setText(paused)
+        values=[None,None];note='Bu cihazda API bağlantısı yok.' if not available else 'Rapor bekleniyor…'
+        if data:
+            _,rows,warnings=data
+            active=[r for r in rows if r['active']]
+            if not warnings:
+                values=[sum(r['net'] for r in rows) if rows else None,sum(r['mark'] for r in active) if active and all(r['mark'] is not None for r in active) else None]
+                note=('USDT   •   '+str(sum(r['net']>0 for r in rows))+' kârlı   /   '+str(sum(r['net']<0 for r in rows))+' zararlı') if rows else 'Son 24 saatte kayıtlı işlem yok.'
+            else:note='Eksik veri   •   24 sa K/Z raporunu kontrol edin.'
+        elif available and self.nextsummary:note='Rapor alınamadı. Bağlantıyı kontrol edin.'
+        self.summarynote.setText(note)
+        hidden=self.cfg.get('hide')
+        for widget,n in zip(self.figures,values):
+            widget.setText('••••' if hidden else '—' if n is None else f'{n:+.4f}')
+            widget.setStyleSheet('color:'+(SUB if hidden else color(n)))
     def guard(self):
-        blocked=self.old or self.trading or self.testmode or self.child is not None
+        self.render_summary()
+        pause=C.entry_pause() if not C.lock.exists() and C.vault.exists() else ''
+        self.budgetbtn.setEnabled(not self.trading)
+        blocked=bool(pause) or self.old or self.trading or self.testmode or self.child is not None
         self.accept.setEnabled(not blocked and self.stack.currentIndex()==0 and C.vault.exists())
         self.halt.setEnabled(self.trading and not self.stop.is_set());self.halt.setText('Takibi durdur' if self.recovering else 'Yeni alımları durdur')
         self.amount.setEnabled(not self.trading);self.orders.setEnabled(not self.trading)
-        self.accept.setVisible(not self.trading)
+        self.accept.setVisible(not self.trading and self.stack.currentIndex()==0 and C.vault.exists() and not pause)
         self.halt.setVisible(self.trading)
         self.accept.setText('Devam Et  •  Emir kontrolü' if C.lock.exists() else 'Devam Et  •  Gerçek işlem')
         if self.old:self.notice.setText('Önceki sürüm açık. Bu ekran izleme modunda.')
         elif not self.trading and not C.vault.exists():self.notice.setText('API sekmesinde bağlantıyı test edip kaydedin.')
         elif not self.trading and C.lock.exists():self.notice.setText('Önceki emir doğrulanacak. Bu adım yeni alım açmaz.')
+        elif not self.trading and pause:self.notice.setText('Alım molası aktif. Piyasa takibi sürüyor.')
         elif not self.trading and self.lastfailure:
             self.notice.setText(self.lastfailure)
         elif not self.trading:
-            self.notice.setText(('Devam Et gerçek işlemi başlatır. ' +self.maxtext.text()) if self.stack.currentIndex()==0 else 'Başlatmak için İşlem sekmesindeki tutarları inceleyin.')
+            self.notice.setText(('Gerçek işlem   •   ' +self.maxtext.text()) if self.stack.currentIndex()==0 else 'Başlatmak için İşlem sekmesindeki tutarları inceleyin.')
+    def reset_summary(self):
+        self.accountrev=getattr(self,'accountrev',0)+1
+        self.summarydata=None;self.nextsummary=0
+        if self.reportwin:self.reportwin.close();self.reportwin=None
     def forget(self):
         if self.trading or 'probe' in self.busy:return
         if QMessageBox.question(self,'Kaydı unut','Yerel kayıt silinsin mi? Binance anahtarı etkin kalacak.')==QMessageBox.Yes:
             try:C.vault.unlink(missing_ok=True)
             except OSError:self.teststatus.setText('Kayıt silinemedi.');return
-            self.key.clear();self.secret.clear();self.again();self.keystatus.setText('Kayıt yok');self.guard()
+            self.reset_summary();self.key.clear();self.secret.clear();self.again();self.keystatus.setText('Kayıt yok');self.guard()
     def probe(self):
         if self.trading or self.testmode:return
         key=self.key.text();secret=self.secret.text();save=self.savekey.isChecked();self.testbtn.setEnabled(False)
@@ -727,6 +795,7 @@ class Terminal(QWidget):
         self.launch('probe',run)
     def start(self):
         if self.child or self.old or self.trading or self.testmode or self.stack.currentIndex()!=0 or 'probe' in self.busy:return
+        if not C.lock.exists() and C.entry_pause():self.guard();return
         if C.legacy():self.old=True;self.guard();return
         self.lastfailure=None;self.trading=True;self.recovering=C.lock.exists();self.stop.clear();self.guard();self.testbtn.setEnabled(False);self.stack.widget(2).setEnabled(False)
         n=int(self.orders.currentText());amount=self.amount.currentText();existing=self.recovering
@@ -780,14 +849,19 @@ class Terminal(QWidget):
         while not self.bus.empty():
             kind,v,err=self.bus.get();self.busy.discard(kind);stamp=time.strftime('%H:%M:%S')
             if err==300:self.slow=now+300
-            if kind=='update':
+            if kind=='summary':
+                self.nextsummary=now+90
+                if v and v[0]==getattr(self,'accountrev',0):self.summarydata=v[1]
+                else:self.summarydata=None;self.nextsummary=now+30
+                self.render_summary()
+            elif kind=='update':
                 self.pending=v
                 self.updateinfo.setText(('Sürüm doğrulanamadı. Yeniden denenecek.' if err else ('Güncelleme hazır' if v else 'Yeni sürüm bulunamadı'))+' • '+stamp)
             elif kind=='market':
                 self.nextmarket=now+(err or int(self.interval.currentText()))
                 self.mov=v or [];self.tick={x[0]:x for x in self.mov};self.orbit.data=self.mov;self.orbit.update()
                 self.mstat.setText(('Son ölçüm  '+stamp+'    •    İşlem hızı tahmini') if v else 'Veri kesildi • Yeniden denenecek')
-                self.net.setText('●  CANLI VERİ' if v else '●  VERİ YOK');self.net.setStyleSheet('color:'+(A if v else R))
+                self.net.setText('●  PİYASA CANLI' if v else '●  VERİ YOK');self.net.setStyleSheet('color:'+(A if v else R))
                 self.filter();self.updateprice();self.orderdisplay()
                 if self.mode.currentIndex()==4:self.paintstrategy()
                 self.breadth.data=self.mov;self.breadth.update()
@@ -821,11 +895,12 @@ class Terminal(QWidget):
                 else:
                     self.nextopen=now+(90 if msg else 15)
                     self.openstamp=now if not msg else 0
-                    summary='Emirler alınamadı' if msg else str(count)+' açık emir'
+                    offline=not C.vault.exists() and not self.testmode
+                    summary='API bağla' if offline else 'Emirler alınamadı' if msg else str(count)+' açık emir'
                     self.orderhint='   |   '+summary+'  '+stamp
                     self.titleinfo()
-                    self.openbtn.setText(summary+'   •   '+stamp+'   ›')
-                    self.openbtn.setStyleSheet('color:'+(R if msg else A if count else SUB))
+                    self.openbtn.setText('API bağlantısı kur   ›' if offline else summary+'   •   '+stamp+'   ›')
+                    self.openbtn.setStyleSheet('color:'+(B if offline else R if msg else A if count else SUB))
                 if history!=bool(self.ordermode.currentIndex()):continue
                 self.ordersData=data
                 note=('Son 50 emir • '+symbol) if symbol else 'Tüm pariteler'
@@ -836,7 +911,7 @@ class Terminal(QWidget):
                 self.old=True if err else v;self.guard()
             elif kind=='probe':
                 self.key.setEnabled(True);self.secret.setEnabled(True);self.testbtn.setEnabled(True);self.teststatus.setText(v or 'Bağlantı hatası')
-                if v and v.startswith('Kontrol başarılı') and self.savekey.isChecked():self.key.clear();self.secret.clear()
+                if v and v.startswith('Kontrol başarılı') and self.savekey.isChecked():self.reset_summary();self.key.clear();self.secret.clear()
                 self.keystatus.setText('Şifreli kayıt bulundu' if C.vault.exists() else 'Kayıt bulunamadı');self.again();self.guard()
             elif kind=='tradeerror':
                 self.lastfailure='Bakiye yetersiz. Alım tutarını düşürün.' if self.cfg.get('hide') and 'Bakiye yetersiz' in v else v
@@ -847,7 +922,7 @@ class Terminal(QWidget):
                 self.notice.setText(msg);self.foot.setText('Oturum açık   •   Binance Spot')
             elif kind=='done':
                 if not self.lastfailure:self.foot.setText(self.notice.text())
-                self.nextopen=0
+                self.nextopen=self.nextsummary=0
                 self.trading=False;self.recovering=False;self.stack.widget(2).setEnabled(True);self.testbtn.setEnabled(True);self.guard()
         self.clock.setText(time.strftime('%d.%m.%Y    %H:%M:%S'))
         self.updates(now)
@@ -856,10 +931,10 @@ class Terminal(QWidget):
         if now>=self.nextlocal:
             self.nextlocal=now+4;previous=self.order;self.orderread();self.orderdisplay()
             if previous!=self.order:
-                self.nextopen=0
+                self.nextopen=self.nextsummary=0
                 if self.order.get('symbol') and self.order.get('listClientOrderId')!=previous.get('listClientOrderId'):
                     self.choose(self.order['symbol'])
-            if not self.trading and self.foot.text()=='Yükleniyor…':self.foot.setText('Yerel izleme    /    Emirler Binance üzerinden doğrulanmalıdır.')
+            if not self.trading and self.foot.text()=='Yükleniyor…':self.foot.setText('Piyasa verisi   /   Binance Spot')
             self.guard()
         if self.openstamp and now-self.openstamp>40:
             self.openstamp=0;self.openbtn.setText('Emir verisi eski • Yenile')
@@ -867,9 +942,12 @@ class Terminal(QWidget):
             if not self.ordermode.currentIndex():self.orderStatus.setText('Son yanıt eski. Binance üzerinden doğrulayın.')
         if now<self.slow:
             self.net.setText('API sınırı • Bekliyor');return
+        if now>=self.nextsummary and not self.testmode and C.vault.exists() and 'summary' not in self.busy:
+            revision=getattr(self,'accountrev',0)
+            self.launch('summary',lambda:(revision,pnl.report()))
         if now>=self.nextopen:self.queryorders()
         if now>=self.nextorders and self.ordermode.currentIndex() and self.stack.currentIndex()==3:self.queryorders(True)
-        if now>=self.nexttrace:
+        if not self.cfg.get('simple',True) and now>=self.nexttrace:
             symbols=tuple(self.tickers)
             self.launch('traces',lambda:{s:[float(b[4]) for b in C.get('klines',symbol=s,interval='1h',limit=25)] for s in symbols})
         if now>=self.nextmarket:self.launch('market',self.feed.fetch)
