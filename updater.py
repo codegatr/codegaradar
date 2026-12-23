@@ -13,7 +13,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 BRAND = 'CODEGA RADAR - BOT'
-CURRENT = '2.6.0'
+CURRENT = '2.7.0'
 REPO = 'codegatr/codegaradar'
 PUBLIC = '0329d929834de49dc253bdaa7ee505e5d50e2bbb7b3ebd24f501bb8d4e6804ec'
 
@@ -66,7 +66,25 @@ def check(directory, current=CURRENT):
             os.replace(tmp.name,dest)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
+    # Cache the signature so a shortcut to the installed base version can
+    # verify an already downloaded release even when GitHub is offline.
+    dest.with_suffix('.exe.sig').write_bytes(sig)
     return dest,sig
+
+def cached(directory,current=CURRENT):
+    candidates=[]
+    for path in directory.glob('CODEGA-RADAR-BOT-*.exe'):
+        try:
+            v=version(path.stem.removeprefix('CODEGA-RADAR-BOT-'))
+            if v>version(current):candidates.append((v,path))
+        except ValueError:continue
+    for _,path in sorted(candidates,reverse=True):
+        try:
+            sig=path.with_suffix('.exe.sig').read_bytes()
+            verify(path.name,path.read_bytes(),sig)
+            return path,sig
+        except Exception:continue
+    return None
 
 
 def launch(update, marker):

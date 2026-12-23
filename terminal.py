@@ -578,7 +578,7 @@ class Terminal(QWidget):
         self.accept=btn('Devam Et  •  Gerçek işlem',self.start,'main');self.accept.setMinimumHeight(41);right.addWidget(self.accept)
         self.halt=btn('Yeni alımları durdur',self.haltfn,'stop');self.halt.setEnabled(False);right.addWidget(self.halt)
         settings.addWidget(label('Ekran ve bildirim',17,T,True))
-        self.nextupdate=0;self.pending=None;self.child=None
+        self.nextupdate=0;self.pending=None;self.cached_checked=False;self.child=None;self.retiring=False;self.recheck=0
         self.updateinfo=label('GitHub sürümü denetleniyor…',12,SUB)
         self.updateinfo.setWordWrap(True);settings.addWidget(self.updateinfo)
         settings.addWidget(btn('Güncellemeyi denetle',self.updateNow))
@@ -870,7 +870,7 @@ class Terminal(QWidget):
         self.accept.setText('Devam Et  •  Emir kontrolü' if C.lock.exists() else 'Devam Et  •  Gerçek işlem')
         if self.old:self.notice.setText('Önceki sürüm açık. Bu ekran izleme modunda.')
         elif not self.trading and not C.vault.exists():self.notice.setText('Piyasa izleme   •   Hesap bağlı değil.')
-        elif not self.trading and C.lock.exists():self.notice.setText('Önceki emir doğrulanacak. Bu adım yeni alım açmaz.')
+        elif not self.trading and C.lock.exists():self.notice.setText('Takip yeniden denenecek. Yeni alım kapalı.' if self.recheck else 'Önceki emir doğrulanacak. Bu adım yeni alım açmaz.')
         elif not self.trading and pause:self.notice.setText('Alım molası aktif. Piyasa takibi sürüyor.')
         elif not self.trading and self.lastfailure:
             self.notice.setText(self.lastfailure)
@@ -899,11 +899,15 @@ class Terminal(QWidget):
                 return 'Kontrol başarılı' if self.cfg.get('hide') else f'Kontrol başarılı • {free:.2f} USDT serbest'
             except Exception as e:return friendly(e)
         self.launch('probe',run)
-    def start(self):
-        if self.child or self.old or self.trading or self.testmode or self.stack.currentIndex()!=0 or 'probe' in self.busy:return
+    def restore(self):
+        if self.testmode or self.trading or self.child or self.old or not C.lock.exists() or not C.vault.exists():return
+        self.start(track_only=True)
+    def start(self,track_only=False):
+        if track_only and not C.lock.exists():return
+        if self.child or self.old or self.trading or self.testmode or (not track_only and self.stack.currentIndex()!=0) or 'probe' in self.busy:return
         if not C.lock.exists() and C.entry_pause():self.guard();return
         if C.legacy():self.old=True;self.guard();return
-        self.lastfailure=None;self.trading=True;self.recovering=C.lock.exists();self.stop.clear();self.guard();self.testbtn.setEnabled(False);self.stack.widget(2).setEnabled(False)
+        self.lastfailure=None;self.trading=True;self.recovering=track_only or C.lock.exists();self.stop.clear();self.guard();self.testbtn.setEnabled(False);self.stack.widget(2).setEnabled(False)
         n=int(self.orders.currentText());amount=self.amount.currentText();existing=self.recovering
         self.notice.setText('Emir kaydı sorgulanıyor…' if existing else 'Oturum doğrulanıyor…')
         def run():
@@ -914,42 +918,59 @@ class Terminal(QWidget):
                 elif not C.lock.exists():
                     C.trade(keys,self.stop,TradeBus(self.bus),n,amount)
                 else:raise ValueError('Emir kontrolü gerekli')
-            except Exception as e:self.bus.put(('trade',friendly(e),0))
+            except Exception as e:
+                self.bus.put(('tradeerror',friendly(e),0))
+                if existing and not self.stop.is_set():self.bus.put(('retrywatch',None,0))
             finally:self.bus.put(('done','',0))
         threading.Thread(target=run,daemon=True).start()
     def haltfn(self):
-        self.stop.set();self.halt.setEnabled(False);self.notice.setText('Yeni alımlar durdu. Gönderilmiş emirler Binance’te kalır.')
+        self.recheck=0;self.stop.set();self.halt.setEnabled(False);self.notice.setText('Yeni alımlar durdu. Gönderilmiş emirler Binance’te kalır.')
     def updateNow(self):
         self.nextupdate=0
     def updates(self,now):
         if self.testmode or not getattr(sys,'frozen',False):return
+        if self.retiring:return
         if self.child:
-            if self.child.poll() is not None:
-                self.child=None;self.pending=None;self.setEnabled(True);self.guard()
-                self.updateinfo.setText('Yeni sürüm açılamadı. Mevcut sürüm çalışıyor.')
+            if self.child.poll() is not None or now>self.deadline:
+                C.transition.release()
+                self.child=None;self.pending=None;self.nextupdate=now+120
+                self.setEnabled(True);self.guard()
+                self.updateinfo.setText('Devir doğrulanamadı. Mevcut sürüm çalışıyor.')
+                self.foot.setText(self.updateinfo.text())
             elif self.ready.exists():
-                self.ready.unlink(missing_ok=True);self.close()
-            elif now>self.deadline:
-                self.child=None;self.pending=None;self.setEnabled(True);self.guard()
-                self.updateinfo.setText('Başlatma zaman aşımı. Mevcut sürüm çalışıyor.')
+                self.retiring=True
+                self.stop.set()
+                try:self.ready.unlink(missing_ok=True)
+                except OSError:pass
+                self.timer.stop()
+                self.close()
+                QApplication.quit()
             return
         if self.pending:
-            if self.trading or C.lock.exists() or self.old or 'probe' in self.busy or self.key.text() or self.secret.text():
-                self.updateinfo.setText('Güncelleme hazır. İşlem ve API ayarlarının bitmesi bekleniyor.')
+            if self.old or 'probe' in self.busy or self.key.text() or self.secret.text():
+                self.updateinfo.setText('Güncelleme hazır. Önceki sürüm veya API girişi bekleniyor.')
+                return
+            if not C.transition.acquire(blocking=False):
+                self.updateinfo.setText('Emir kaydı tamamlanınca güncellenecek.')
                 return
             try:
                 self.ready=C.folder/('ready-'+uuid.uuid4().hex)
                 self.child=updater.launch(self.pending,self.ready.name)
-                self.deadline=now+60;self.setEnabled(False)
-                self.updateinfo.setText('Doğrulanan sürüm açılıyor…')
+                self.deadline=now+100;self.setEnabled(False)
+                self.updateinfo.setText('Yeni sürüm açık emir kaydını denetliyor…')
+                self.foot.setText(self.updateinfo.text())
             except Exception:
-                self.pending=None;self.updateinfo.setText('Güncelleme başlatılamadı.')
+                C.transition.release()
+                self.pending=None;self.child=None;self.setEnabled(True)
+                self.updateinfo.setText('Güncelleme başlatılamadı.')
         elif now>=self.nextupdate and 'update' not in self.busy:
             self.nextupdate=now+900
             self.updateinfo.setText('GitHub sürümü denetleniyor…')
-            self.launch('update',lambda:updater.check(Path(sys.executable).parent))
+            directory=Path(sys.executable).parent
+            first=not self.cached_checked;self.cached_checked=True
+            self.launch('update',lambda:(updater.cached(directory) if first else None) or updater.check(directory))
     def titleinfo(self):
-        self.setWindowTitle(updater.BRAND+' '+updater.CURRENT+'   /   Binance Spot Radar'+self.orderhint+'    •    '+self.scanstamp)
+        self.setWindowTitle(updater.BRAND+' '+updater.CURRENT+'   /   Binance Spot Radar'+('   |   Yalnızca takip' if self.recovering else '')+self.orderhint+'    •    '+self.scanstamp)
     def step(self):
         now=time.monotonic()
         while not self.bus.empty():
@@ -1030,6 +1051,8 @@ class Terminal(QWidget):
                 self.key.setEnabled(True);self.secret.setEnabled(True);self.testbtn.setEnabled(True);self.teststatus.setText(v or 'Bağlantı hatası')
                 if v and v.startswith('Kontrol başarılı') and self.savekey.isChecked():self.reset_summary();self.key.clear();self.secret.clear()
                 self.keystatus.setText('Şifreli kayıt bulundu' if C.vault.exists() else 'Kayıt bulunamadı');self.again();self.guard()
+            elif kind=='retrywatch':
+                self.recheck=now+60
             elif kind=='tradeerror':
                 self.lastfailure='Bakiye yetersiz. Alım tutarını düşürün.' if self.cfg.get('hide') and 'Bakiye yetersiz' in v else v
                 self.notice.setText(self.lastfailure);self.foot.setText(self.lastfailure)
@@ -1037,12 +1060,16 @@ class Terminal(QWidget):
                 if 'gönderildi' in v:self.nextopen=0
                 msg='Hesap doğrulandı. Sinyal bekleniyor.' if self.cfg.get('hide') and 'USDT serbest' in v else v
                 self.notice.setText(msg);self.foot.setText('Oturum açık   •   Binance Spot')
+                if self.recovering:self.titleinfo()
             elif kind=='done':
                 if not self.lastfailure:self.foot.setText(self.notice.text())
                 self.nextopen=self.nextsummary=0
-                self.trading=False;self.recovering=False;self.stack.widget(2).setEnabled(True);self.testbtn.setEnabled(True);self.guard()
+                self.trading=False;self.recovering=False;self.titleinfo();self.stack.widget(2).setEnabled(True);self.testbtn.setEnabled(True);self.guard()
         self.clock.setText(time.strftime('%d.%m.%Y    %H:%M:%S'))
         self.updates(now)
+        if self.retiring:return
+        if self.recheck and now>=self.recheck and not self.trading and not self.child:
+            self.recheck=0;self.restore()
         if now>=self.nextlegacy:
             self.nextlegacy=now+12;self.launch('legacy',C.legacy)
         if now>=self.nextlocal:
@@ -1078,7 +1105,8 @@ class Terminal(QWidget):
             s=self.selected;tf=self.inter.currentText()
             self.launch('chart',lambda:(s,tf,C.get('klines',symbol=s,interval=tf,limit=120)))
     def closeEvent(self,e):
-        if self.trading and QMessageBox.question(self,'Oturum açık','Yeni alımlar ve takip duracak. Borsadaki emirler kalacak. Kapatılsın mı?')!=QMessageBox.Yes:
+        if self.child and not self.retiring:e.ignore();return
+        if self.trading and not self.retiring and QMessageBox.question(self,'Oturum açık','Yeni alımlar ve takip duracak. Borsadaki emirler kalacak. Kapatılsın mı?')!=QMessageBox.Yes:
             e.ignore();return
         self.stop.set();e.accept()
 
@@ -1089,7 +1117,7 @@ class TradeBus:
 def friendly(e):
     if type(e)==ValueError and str(e).startswith(('Binance hata','Spot işlem','API ','Secret Key','İki alan','Çıkış','Önceki','Emir ')):return str(e)
     return 'Kontrol başarısız. Anahtar ve Binance emirlerini doğrulayın.'
-def resume(keys,bus,stop):
+def identify(keys):
     raw=C.lock.read_bytes()
     plan=json.loads(raw)
     sym=plan['symbol'];cid=plan['listClientOrderId']
@@ -1097,14 +1125,27 @@ def resume(keys,bus,stop):
     response=C.signed(keys,'orderList',origClientOrderId=cid)
     if response['listClientOrderId']!=cid or response['symbol']!=sym:raise ValueError('Emir kimliği uyuşmuyor')
     ids=[r['orderId'] for r in response['orders']]
-    if len(set(ids))!=3:raise ValueError('Emir sayısı beklenenden farklı')
-    while True:
+    if len(ids)!=3 or len(set(ids))!=3 or any(o.get('symbol')!=sym for o in response['orders']):
+        raise ValueError('Emir kimlikleri uyuşmuyor')
+    return raw,sym,ids
+
+def preflight():
+    if C.lock.exists():
+        keys=C.load_keys(C.vault)
+        raw,sym,ids=identify(keys)
+        C.status(keys,(sym,ids))
+        if C.lock.read_bytes()!=raw:raise ValueError('Emir kaydı değişti')
+
+def resume(keys,bus,stop):
+    raw,sym,ids=identify(keys)
+    while not stop.is_set():
         state=C.status(keys,(sym,ids))
         if state=='Açık':
             bus.put(('trade',sym+' • İki satış açık. Yalnızca takip.',0))
             if stop.wait(45):return
         else:
-            if C.lock.exists() and C.lock.read_bytes()==raw:
+            with C.transition:
+                if not C.lock.exists() or C.lock.read_bytes()!=raw:raise ValueError('Emir kaydı değişti')
                 C.log(sym+' '+state+' (doğrulandı)')
                 C.lock.unlink()
             bus.put(('trade',sym+' • '+state+' • Oturum sona erdi.',0));return
@@ -1118,7 +1159,10 @@ if __name__=='__main__':
     mutex=QLockFile(str(C.folder/('test.lock' if '--test' in sys.argv else 'terminal.lock')))
     handoff=len(sys.argv)==3 and sys.argv[1]=='--handoff' and re.fullmatch('ready-[0-9a-f]{32}',sys.argv[2])
     if handoff:
-        (C.folder/sys.argv[2]).touch()
+        try:
+            preflight()
+            (C.folder/sys.argv[2]).touch(exist_ok=False)
+        except Exception:sys.exit(2)
     if not mutex.tryLock(75000 if handoff else 100):
         if handoff:sys.exit(1)
         QMessageBox.information(None,updater.BRAND,'Bir terminal zaten açık. Görev çubuğundan mevcut pencereye geçin.');sys.exit()
@@ -1134,7 +1178,9 @@ if __name__=='__main__':
         def small():
             win.grab().scaledToWidth(1350,Qt.SmoothTransformation).save('work/small.png');app.quit()
         QTimer.singleShot(15000,shot)
-    else:win.showMaximized()
+    else:
+        win.showMaximized()
+        if C.lock.exists():QTimer.singleShot(0,win.restore)
     app.exec()
 
 

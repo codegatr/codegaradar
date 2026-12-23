@@ -29,7 +29,9 @@ class Tests(unittest.TestCase):
             with patch.object(u,'fetch',side_effect=[info,sig,data]):
                 path,_=u.check(directory,'2.9.0')
                 self.assertEqual(path.read_bytes(),data)
+                self.assertEqual(u.cached(directory,'2.9.0'),(path,sig))
                 path.write_bytes(b'changed')
+                self.assertIsNone(u.cached(directory,'2.9.0'))
                 with self.assertRaises(InvalidSignature):
                     u.launch((path,sig),'unused')
             for tag in [info,b'{"tag_name":"v3.0.0","prerelease":true}',b'{"tag_name":"v1.1.0"}']:
@@ -190,6 +192,46 @@ class Tests(unittest.TestCase):
         self.assertEqual(metrics(3,50,1.5,m.D('.15')),[True]*5)
         self.assertEqual(metrics(0,70,1.4,m.D('.151')),[True,False,False,False,False])
         self.assertIsNone(metrics(1,60,2,None)[-1])
+
+    def test_resume_never_submits(self):
+        import terminal as t, queue, threading, json
+        plan={'symbol':'TESTUSDT','listClientOrderId':'ARtest'}
+        group=dict(plan,orders=[dict(symbol='TESTUSDT',orderId=i) for i in range(3)])
+        with TemporaryDirectory() as tmp,patch.object(t.C,'lock',Path(tmp)/'plan'),patch.object(t.C,'signed',return_value=group) as req,patch.object(t.C,'log') as log,patch.object(t.C,'status',side_effect=['Açık','Hedef']):
+            t.C.lock.write_text(json.dumps(plan))
+            stop=threading.Event()
+            with patch.object(stop,'wait',return_value=False):
+                t.resume(None,queue.Queue(),stop)
+            self.assertFalse(t.C.lock.exists())
+            self.assertEqual(req.call_count,1)
+            req.assert_called_with(None,'orderList',origClientOrderId='ARtest')
+            log.assert_called_once()
+            t.C.lock.write_text(json.dumps(plan))
+            group['listClientOrderId']='wrong'
+            with self.assertRaises(ValueError):t.resume(None,queue.Queue(),stop)
+            self.assertTrue(t.C.lock.exists())
+
+    def test_handoff_while_tracking(self):
+        import terminal as t,sys
+        from unittest.mock import MagicMock
+        app=t.QApplication.instance() or t.QApplication([])
+        with TemporaryDirectory() as tmp,patch.object(t.C,'folder',Path(tmp)),patch.object(t.C,'lock',Path(tmp)/'plan'),patch.object(t.C,'legacy',return_value=False),patch.object(sys,'argv',['app','--test']):
+            w=t.Terminal();w.timer.stop();w.testmode=False
+            w.trading=True;w.pending=('file','sig');t.C.lock.write_text('{}')
+            with patch.object(sys,'frozen',True,create=True),patch.object(t.updater,'launch') as launch:
+                with t.C.transition:
+                    w.updates(1)
+                    launch.assert_not_called()
+                w.updates(2)
+                launch.assert_called_once()
+                self.assertTrue(t.C.transition.locked())
+                launch.return_value.poll.return_value=2
+                w.updates(3)
+                self.assertFalse(t.C.transition.locked())
+                self.assertTrue(w.trading)
+                self.assertFalse(w.stop.is_set())
+                self.assertTrue(t.C.lock.exists())
+            w.trading=False;w.close()
 
 if __name__=='__main__':
     unittest.main()

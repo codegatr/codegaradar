@@ -187,7 +187,15 @@ def make_order(row,amount='7.49'):
     if sell<D(filters['LOT_SIZE']['minQty']) or sell*stop<D(filters.get('NOTIONAL',filters.get('MIN_NOTIONAL',{})).get('minNotional','0')):return
     return dict(symbol=s,listClientOrderId='AR'+uuid.uuid4().hex,workingType='LIMIT',workingSide='BUY',workingTimeInForce='FOK',workingPrice=format(buy,'f'),workingQuantity=format(qty,'f'),pendingSide='SELL',pendingQuantity=format(sell,'f'),pendingAboveType='LIMIT_MAKER',pendingAbovePrice=format(take,'f'),pendingBelowType='STOP_LOSS',pendingBelowStopPrice=format(stop,'f'))
 
+# Serialize version changes with the entire send and local journal commit.
+transition=threading.Lock()
+
 def execute(keys,row,event,amount='7.49'):
+    with transition:
+        if event.is_set():return
+        return submit(keys,row,event,amount)
+
+def submit(keys,row,event,amount):
     if not D('6')<=D(amount)<=D('7.49'):raise ValueError('Bütçe aralık dışı')
     order=make_order(row,amount)
     if not order:return
@@ -216,7 +224,7 @@ def status(keys,active):
     if buy['status']=='FILLED' and len(sells)==2:
         for x in sells:
             if x['status']=='FILLED':return 'Hedef' if x['type']=='LIMIT_MAKER' else 'Stop'
-        if all(x['status']=='NEW' for x in sells):return 'Açık'
+        if all(x['status'] in ('NEW','PARTIALLY_FILLED') for x in sells):return 'Açık'
     raise ValueError('Çıkış emirlerini hemen kontrol edin')
 
 def trade(keys,event,out,max_orders=2,amount='7.49'):
@@ -243,8 +251,9 @@ def trade(keys,event,out,max_orders=2,amount='7.49'):
                     if state!='Açık':break
                     out.put(('trade',last+' • İki satış emri açık • Yeni alım beklemede'))
                     time.sleep(42)
-                log(last+' '+state)
-                lock.unlink()
+                with transition:
+                    log(last+' '+state)
+                    lock.unlink()
                 out.put(('trade',last+' • '+state))
                 if state!='Hedef' or count>=max_orders:return
                 break
