@@ -78,5 +78,27 @@ class Tests(unittest.TestCase):
             self.assertEqual(w.candidates.rowCount(),1)
             w.close()
 
+    def test_report(self):
+        from pnl import calculate,D,DAY
+        buy=dict(id=1,time=100,isBuyer=True,qty='11',price='2',quoteQty='22',commission='1',commissionAsset='ABC')
+        sell=dict(id=2,time=110,isBuyer=False,qty='5',price='3',quoteQty='15',commission='0.1',commissionAsset='USDT')
+        item=calculate('ABCUSDT',[sell,buy],DAY+100,D('2'),True)
+        self.assertEqual(item['fees'],D('0.1'))
+        self.assertEqual(item['net'],D('3.9'))
+        self.assertEqual(item['qty'],5)
+        self.assertEqual(item['mark'],-1)
+        self.assertEqual(item['spent'],0)
+        self.assertIsNone(calculate('ABCUSDT',[sell,buy],DAY+110,None,False))
+        last=dict(sell,id=3,time=120,price='1',quoteQty='5')
+        closed=calculate('ABCUSDT',[buy,sell,last],DAY,None,False)
+        self.assertEqual(closed['net'],D('-2.2'))
+        self.assertEqual(closed['fees'],D('2.2'))
+        self.assertEqual(closed['qty'],0)
+        self.assertIsNone(closed['mark'])
+        with self.assertRaises(ValueError):
+            calculate('ABCUSDT',[sell],DAY,None,False)
+        with self.assertRaises(ValueError):
+            calculate('ABCUSDT',[dict(buy,commissionAsset='BNB')],DAY,None,True)
+
 if __name__=='__main__':
     unittest.main()

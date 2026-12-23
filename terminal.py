@@ -1,3 +1,5 @@
+import pnl,csv
+from PySide6.QtWidgets import QFileDialog
 import core as C
 import updater,uuid,re
 from PySide6.QtWidgets import QProgressBar
@@ -165,6 +167,89 @@ def progress(a):
         return t.rstrip('0').rstrip('.') if '.' in t else t
     return (float(min(100,max(0,done*100/total))) if total>0 else None,display(total) if total else '—',display(done),display(max(total-done,0)) if total else '—')
 
+class ProfitReport(QWidget):
+    def __init__(self,parent=None,hidden=False):
+        super().__init__(parent,Qt.Window)
+        self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground)
+        self.setWindowTitle(updater.BRAND+'   /   24 Saatlik Kâr ve Zarar')
+        self.resize(1080,605);self.setMinimumSize(920,500)
+        self.q=queue.Queue();self.data=None;self.loading=False
+        root=box(self,m=20,gap=13)
+        self.mask=QCheckBox('Tutarları gizle');self.mask.setChecked(hidden)
+        self.mask.toggled.connect(self.render)
+        self.export=btn('CSV kaydet',self.save);self.export.setEnabled(False)
+        self.reload=btn('Yenile',self.fetch,'main')
+        row(root,Mark(),label('CODEGA',18,T,True),label('RADAR - BOT',18,A,True),None,self.mask,self.export,self.reload)
+        row(root,label('Son 24 saat',24,T,True),label(' /   Bot işlemleri   •   Spot   •   USDT',13,SUB),None)
+        self.period=label('Binance işlem geçmişi sorgulanıyor…',13,SUB)
+        root.addWidget(self.period)
+        grid=box(None,True,10);root.addLayout(grid)
+        self.metrics=[]
+        for title,col in [('Gerçekleşen net',T),('Kâr',A),('Zarar',R),('Komisyon ≈',G),('Açık K/Z ≈',B)]:
+            c=card(grid,1,13);c.addWidget(label(title,13,SUB,True))
+            v=label('—',21,col,True);c.addWidget(v);self.metrics.append(v)
+        section=card(root,1,15)
+        self.counts=label('',12,SUB)
+        row(section,label('İşlem grupları',16,T,True),None,self.counts)
+        self.headers=['Son işlem','Parite','Durum','Alış tutarı','Net satış','Ücret ≈','Net K/Z','Açık K/Z ≈']
+        self.tbl=table(self.headers);section.addWidget(self.tbl,1)
+        self.status=label('',13,G);self.status.setWordWrap(True);root.addWidget(self.status)
+        note=label('Net sonuç, satılan miktarın komisyon dahil maliyetine göre hesaplanır. Ücretleri tekrar düşmeyin. Açık K/Z, kalan miktarın son fiyatla tahminidir. Gelecek satış komisyonu hariçtir. Manuel işlemler ve diğer hesap hareketleri kapsam dışıdır.',12,SUB)
+        note.setWordWrap(True);root.addWidget(note)
+        self.timer=QTimer(self);self.timer.timeout.connect(self.poll);self.timer.start(250)
+        self.auto=QTimer(self);self.auto.timeout.connect(self.fetch);self.auto.start(60000)
+    def showEvent(self,e):
+        super().showEvent(e)
+        if not self.data:self.fetch()
+    def fetch(self):
+        if self.loading or not self.isVisible():return
+        self.loading=True;self.reload.setEnabled(False);self.reload.setText('Alınıyor…')
+        def run():
+            try:self.q.put(pnl.report())
+            except Exception:self.q.put(None)
+        threading.Thread(target=run,daemon=True).start()
+    def poll(self):
+        if self.q.empty():return
+        self.data=self.q.get();self.loading=False;self.reload.setEnabled(True);self.reload.setText('Yenile');self.render()
+    def render(self,*_):
+        hide=self.mask.isChecked()
+        self.export.setEnabled(bool(self.data) and not hide)
+        if not self.data:
+            for v in self.metrics:v.setText('—')
+            self.tbl.setRowCount(0);self.counts.clear();self.period.setText('Veri alınamadı • Bağlantıyı kontrol edip yenileyin.');self.status.clear();return
+        end,rows,warnings=self.data
+        self.period.setText(pnl.stamp(end-pnl.DAY)+'    →    '+pnl.stamp(end)+'    TSİ     •     60 sn arayla yenilenir')
+        wins=[r['net'] for r in rows if r['net']>0];losses=[r['net'] for r in rows if r['net']<0]
+        marks=[r['mark'] for r in rows if r['active']]
+        self.counts.setText(f'{len(wins)} kârlı   /   {len(losses)} zararlı   /   {len(marks)} açık')
+        net=sum(wins)+sum(losses)
+        self.metrics[0].setStyleSheet('color:'+color(net))
+        def amount(v):
+            if v is None:return '—'
+            return '••••' if hide else f'{v:.5f}'
+        for widget,n in zip(self.metrics,[net,sum(wins),sum(losses),sum(r['fees'] for r in rows),sum(marks) if marks and None not in marks else None]):
+            widget.setText(amount(n) if rows else '—')
+        records=[]
+        for r in rows:
+            def result(n):return (amount(n),SUB if hide else color(n))
+            records.append([pnl.stamp(r['time'])[-8:] if r['time'] else 'Önceki',r['symbol'],('Açık',B) if r['active'] else ('Kapalı',SUB),amount(r['spent']),amount(r['received']),amount(r['fees']),result(r['net'] if r['sold'] else None),result(r['mark'])])
+        fill(self.tbl,records)
+        self.status.setText(('Kısmi rapor • Yalnızca doğrulananlar dahil. '+' '.join(dict.fromkeys(warnings))) if warnings else ('Son 24 saatte kayıtlı bot işlemi bulunamadı.' if not rows else 'Binance gerçekleşmeleri   •   Açık tahmin, gerçekleşen nete eklenmez.'))
+    def save(self):
+        if not self.data or self.mask.isChecked():return
+        end,rows,warnings=self.data
+        path,_=QFileDialog.getSaveFileName(self,'Raporu kaydet','CODEGA-'+str(end)+'.csv','CSV (*.csv)')
+        if not path:return
+        try:
+            with open(path,'w',encoding='utf-8-sig',newline='') as f:
+                writer=csv.writer(f,delimiter=';')
+                writer.writerow(['Başlangıç TSİ','Bitiş TSİ','Kapsam',*self.headers,'Satılan adet','Grup bakiyesi'])
+                for r in rows:
+                    def num(v):return '' if v is None else format(v,'.10f').replace('.',',')
+                    writer.writerow([pnl.stamp(end-pnl.DAY),pnl.stamp(end),'Kısmi' if warnings else 'Bot Spot USDT',pnl.stamp(r['time']) if r['time'] else '',r['symbol'],'Açık' if r['active'] else 'Kapalı',*[num(r[k]) for k in ('spent','received','fees','net','mark','sold','qty')]])
+        except OSError:QMessageBox.warning(self,'CSV','Dosya kaydedilemedi.')
+
+
 class Terminal(QWidget):
     def __init__(self):
         super().__init__();self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground);self.setWindowTitle(updater.BRAND+' '+updater.CURRENT);self.resize(1550,890);self.setMinimumSize(1120,680)
@@ -189,6 +274,8 @@ class Terminal(QWidget):
         head.addWidget(label('CODEGA',20,T,True));head.addWidget(label('RADAR - BOT',20,A,True));head.addWidget(label('  '+updater.CURRENT+'    /    BINANCE SPOT',12,SUB,True));head.addStretch()
         self.net=label('●  Başlatılıyor',12,G,True);self.clock=label('',13,SUB,True)
         head.addWidget(self.net);head.addWidget(self.clock)
+        self.reportwin=None
+        head.addWidget(btn('24 sa K/Z',self.showreport,'main'))
         head.addWidget(btn('Yenile',self.refresh))
         head.addWidget(btn('Ayarlar',lambda:self.tab(1)))
         self.strip=box(None,True,10);self.top.addLayout(self.strip)
@@ -300,6 +387,11 @@ class Terminal(QWidget):
         self.first=True;self.tab(3 if self.testmode else 0);self.budget();self.preferences();self.choose(self.selected);self.guard()
         self.timer=QTimer(self);self.timer.timeout.connect(self.step);self.timer.start(300)
 
+    def showreport(self):
+        if self.reportwin is None:self.reportwin=ProfitReport(self,self.cfg.get('hide',False))
+        if self.cfg.get('hide'):self.reportwin.mask.setChecked(True)
+        self.reportwin.showNormal();self.reportwin.raise_();self.reportwin.activateWindow()
+        self.reportwin.fetch()
     def initorders(self,l):
         self.ordersData=[];self.nextorders=0;self.refreshid=0
         self.ordermode=combo(['Tüm açık emirler','Seçili parite geçmişi'])
@@ -656,6 +748,10 @@ def resume(keys,bus,stop):
 
 if __name__=='__main__':
     app=QApplication(sys.argv);app.setApplicationName(updater.BRAND);app.setStyle('Fusion');app.setFont(fnt(13));app.setStyleSheet(QSS)
+    if '--report' in sys.argv:
+        try:hidden=json.loads((C.folder/'ekran.json').read_text(encoding='utf8')).get('hide',False)
+        except Exception:hidden=False
+        win=ProfitReport(hidden=hidden);win.show();sys.exit(app.exec())
     mutex=QLockFile(str(C.folder/('test.lock' if '--test' in sys.argv else 'terminal.lock')))
     handoff=len(sys.argv)==3 and sys.argv[1]=='--handoff' and re.fullmatch('ready-[0-9a-f]{32}',sys.argv[2])
     if handoff:

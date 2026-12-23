@@ -1,0 +1,111 @@
+"""Read-only rolling 24-hour report for locally recorded Spot order groups."""
+from collections import defaultdict
+from datetime import datetime, timezone, timedelta
+from decimal import Decimal as D
+import json
+import core as C
+
+DAY=86400000
+TZ=timezone(timedelta(hours=3))
+
+def stamp(ms):
+    return datetime.fromtimestamp(ms/1000,TZ).strftime('%d.%m.%Y  %H:%M:%S')
+
+def groups(lines,start):
+    indexed={}
+    missing=False
+    pending=False
+    for line in lines:
+        fields=line.split(maxsplit=3)
+        if len(fields)<3:continue
+        symbol=fields[2]
+        if symbol=='Gönderim':
+            missing |= pending
+            pending=True
+        elif symbol.endswith('USDT') and len(fields)==4:
+            if fields[3].startswith('['):
+                ids=tuple(sorted(set(json.loads(fields[3]))))
+                if len(ids)!=3:raise ValueError()
+                indexed[symbol,ids]=None
+                pending=False
+            elif fields[3].split()[0] in ('Stop','Hedef','Boş'):
+                for key in reversed(indexed):
+                    if key[0]==symbol:
+                        indexed[key]=int(datetime.strptime(line[:19],'%Y-%m-%d %H:%M:%S').timestamp()*1000)
+                        break
+    return [key for key,end in indexed.items() if end is None or end>=start-60000],missing or pending
+
+def calculate(symbol,trades,end,price,active):
+    start=end-DAY
+    qty=cost=fees=realized=sold=spent=received=D(0)
+    latest=None
+    for t in sorted(trades,key=lambda r:(r['time'],r['id'])):
+        if t['time']>end:continue
+        inside=t['time']>start
+        units,value,fee=map(D,(t['qty'],t['quoteQty'],t['commission']))
+        asset=t['commissionAsset']
+        if fee and asset not in (symbol[:-4],'USDT'):
+            raise ValueError('Komisyon para birimi desteklenmiyor')
+        base=fee if asset==symbol[:-4] else D(0)
+        quote=fee-base
+        if inside:
+            latest=t['time']
+            fees+=quote+base*D(t['price'])
+        if t['isBuyer']:
+            qty+=units-base
+            cost+=value+quote
+            if inside:spent+=value+quote
+        else:
+            if units+base>qty or not qty:raise ValueError('Eksik maliyet')
+            matched=cost*(units+base)/qty
+            qty-=units+base
+            cost-=matched
+            if inside:
+                sold+=units
+                received+=value-quote
+                realized+=value-quote-matched
+    if latest is None and not active:return None
+    mark=qty*price-cost if active and price is not None else None
+    return dict(symbol=symbol,time=latest,spent=spent,received=received,fees=fees,
+                sold=sold,net=realized,qty=qty,active=active,mark=mark)
+
+def report():
+    end=C.get('time')['serverTime']
+    journal=C.folder/'islemler.txt'
+    lines=journal.read_text(encoding='utf8').splitlines() if journal.exists() else []
+    entries,missing=groups(lines,end-DAY)
+    warnings=['Emir kimliği eksik bir kayıt var.'] if missing else []
+    rows=[]
+    if not entries:return end,rows,warnings
+    keys=C.load_keys(C.vault)
+    opened=C.signed(keys,'openOrders')
+    active={(r['symbol'],r['orderId']) for r in opened}
+    try:prices={r['symbol']:D(r['price']) for r in C.get('ticker/price')}
+    except Exception:prices={}
+    bysymbol=defaultdict(list)
+    for symbol,ids in entries:bysymbol[symbol].append(ids)
+    for symbol,orders in bysymbol.items():
+        try:
+            fills=C.signed(keys,'myTrades',symbol=symbol,limit=1000)
+            if len(fills)==1000:raise ValueError('Geçmiş sınırı')
+        except Exception:
+            warnings.append(symbol+' için işlem geçmişi eksik.')
+            continue
+        for ids in orders:
+            selected=[t for t in fills if t['orderId'] in ids]
+            isopen=any((symbol,i) in active for i in ids)
+            if not selected:
+                try:
+                    records=[C.signed(keys,'order',symbol=symbol,orderId=i) for i in ids]
+                    if not isopen and all(D(r['executedQty'])==0 for r in records):continue
+                except Exception:pass
+                warnings.append(symbol+' gerçekleşmeleri doğrulanamadı.')
+                continue
+            try:
+                item=calculate(symbol,selected,end,prices.get(symbol),isopen)
+                if item:
+                    rows.append(item)
+                    if isopen and item['mark'] is None:warnings.append(symbol+' için son fiyat yok.')
+            except Exception:
+                warnings.append(symbol+' maliyet veya komisyon bilgisi eksik.')
+    return end,sorted(rows,key=lambda r:r['time'] or 0,reverse=True),warnings
