@@ -1,3 +1,4 @@
+import insights
 import pnl,csv
 from PySide6.QtWidgets import QFileDialog
 import core as C
@@ -353,6 +354,103 @@ class ProfitReport(QWidget):
         except OSError:QMessageBox.warning(self,'CSV','Dosya kaydedilemedi.')
 
 
+class Ladder(QWidget):
+    def __init__(self):
+        super().__init__();self.book=None;self.setFixedHeight(129)
+        self.setToolTip('En iyi beş kademede fiyat ve baz varlık miktarı. Çubuklar gösterilen en büyük miktara göre ölçeklenir.')
+    def paintEvent(self,e):
+        p=QPainter(self);w=self.width()
+        p.setFont(fnt(11,True))
+        if not self.book:
+            p.setPen(pen(SUB));p.drawText(self.rect(),Qt.AlignCenter,'Kademe verisi bekleniyor');return
+        _,bids,asks=self.book
+        largest=max(q for side in (bids,asks) for _,q in side[:5])
+        half=(w-8)/2
+        for j,(side,name,c) in enumerate(((bids,'ALIŞ',A),(asks,'SATIŞ',R))):
+            left=j*(half+8)
+            p.setPen(pen(c));p.drawText(QPointF(left+4,13),name)
+            p.setPen(pen(SUB));p.drawText(QRectF(left,0,half-4,18),Qt.AlignRight|Qt.AlignVCenter,'Adet')
+            for i,(price,qty) in enumerate(side[:5]):
+                y=20+i*22;width=half*float(qty/largest)
+                p.fillRect(QRectF(left,y,half,20),QColor('#0c1828'))
+                p.fillRect(QRectF(left+(half-width if not j else 0),y,width,20),QColor('#35'+c[1:]))
+                p.setFont(fnt(11 if half>135 else 10))
+                def compact(x):
+                    for scale,suffix in [(10**9,'B'),(10**6,'M'),(1000,'K')]:
+                        if x>=scale:return f'{x/scale:.1f}'+suffix
+                    return f'{float(x):.4g}'
+                p.setPen(pen(c));p.drawText(QPointF(left+4,y+14),fmt(price))
+                p.setPen(pen(T));p.drawText(QRectF(left+half*.58,y,half*.42-4,20),Qt.AlignRight|Qt.AlignVCenter,compact(qty))
+
+class Insights(QWidget):
+    def __init__(self):
+        super().__init__();layout=box(self,gap=9)
+        self.sample=None;self.pool=None;self.spread=None;self.stamp=0
+        self.symbol='';self.amount='';self.hidden=False
+        self.title=label('Emir defteri',14,T,True);self.clock=label('—',11,SUB)
+        row(layout,self.title,None,self.clock)
+        self.ladder=Ladder();layout.addWidget(self.ladder)
+        self.ratio=QProgressBar();self.ratio.setFixedHeight(5);self.ratio.setRange(0,1000);self.ratio.setTextVisible(False)
+        self.ratio.setStyleSheet('QProgressBar{background:#fd788e;border:0;border-radius:2px}QProgressBar::chunk{background:#52efc1;border-radius:2px}')
+        self.ratio.setToolTip('İlk beş kademedeki toplam adet payı. Yön tahmini değildir.')
+        layout.addWidget(self.ratio)
+        self.left=label('',11,A,True);self.right=label('',11,R,True);self.mid=label('',11,T)
+        row(layout,self.left,None,self.mid,None,self.right)
+        self.estimate=label('',11,B);self.estimate.setWordWrap(True);layout.addWidget(self.estimate)
+        self.estimate.setToolTip('İlk 20 satış kademesinden hesaplanan teorik ortalama. Fiyat farkı en iyi satışa göredir. Komisyon ve miktar yuvarlaması hariçtir.')
+        section=card(layout,0,10)
+        section.parentWidget().setStyleSheet('QFrame#panel{background:#101f31;border:1px solid #253b53;border-radius:10px}')
+        layout=section
+        self.count=label('',12,B,True)
+        row(layout,label('Giriş koşulları',14,T,True),None,self.count)
+        self.lines=[]
+        for i in range(5):
+            key=label('',12,SUB);value=label('',12,T,True);row(layout,key,None,value);self.lines.append((key,value))
+        self.note=label('',11,SUB);self.note.setWordWrap(True);layout.addWidget(self.note)
+    def clear(self,symbol):
+        self.symbol=symbol;self.title.setText(symbol+'  /  Derinlik')
+        self.sample=None;self.setbook(None)
+    def setbook(self,book):
+        self.ladder.book=book;self.ladder.update()
+        self.stamp=time.monotonic() if book else 0
+        self.ratio.setVisible(bool(book))
+        if book:
+            _,bids,asks=book
+            self.clock.setText(time.strftime('%H:%M:%S'))
+            self.spread=100*(asks[0][0]/bids[0][0]-1)
+            a,b=[sum(q for _,q in levels[:5]) for levels in (bids,asks)]
+            share=round(100*a/(a+b),1)
+            self.ratio.setValue(int(10*share))
+            self.left.setText(f'Alış %{share:.1f}');self.right.setText(f'Satış %{100-share:.1f}')
+            self.mid.setText('Makas '+insights.percent(self.spread))
+        else:
+            self.spread=None;self.clock.setText('—');self.left.clear();self.right.clear();self.mid.clear()
+        self.render_data()
+    def render_data(self):
+        book=self.ladder.book
+        msg=''
+        if book and self.symbol.endswith('USDT') and self.amount and not self.hidden:
+            impact=insights.impact(book[2],self.amount)
+            msg=(self.amount+' USDT için ort. fiyat '+fmt(impact[0])+'   •   Fark '+insights.percent(impact[1])) if impact else 'İlk 20 kademede yeterli miktar yok.'
+        self.estimate.setText(msg);self.estimate.setVisible(bool(msg))
+        valid=self.sample and 0<=time.time()-self.sample[1]/1000<900
+        metrics=insights.checks(self.sample,self.spread) if valid else []
+        self.count.setText(f'{sum(x[2] is True for x in metrics)} / 5' if metrics and self.spread is not None else '—')
+        for i,(key,value) in enumerate(self.lines):
+            key.setVisible(bool(metrics));value.setVisible(bool(metrics))
+            if metrics:
+                title,text,ok=metrics[i];key.setText(title);value.setText(text+('  ✓' if ok else ''))
+                value.setStyleSheet('color:'+(A if ok else G if ok is False else SUB))
+        if not valid:note='Kapanmış 15 dk verisi bekleniyor.'
+        elif not self.symbol.endswith('USDT'):note='Yalnızca izleme • Strateji USDT çiftleriyle çalışır.'
+        elif self.pool is None:note='Strateji listesi bekleniyor.'
+        elif self.symbol not in self.pool:note='Tarama listesi dışında • Bu turda giriş yok.'
+        elif self.spread is None:note='Makas doğrulanamadı.'
+        elif all(x[2] for x in metrics):note='Ön koşullar sağlandı. Bakiye ve emir kontrolleri ayrıca uygulanır.'
+        else:note='Bekliyor • İşaretlenmeyen koşullar sağlanmadı.'
+        self.note.setText('15 dk   •   '+note)
+
+
 class Terminal(QWidget):
     def __init__(self):
         super().__init__();self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground);self.setWindowTitle(updater.BRAND+' '+updater.CURRENT);self.resize(1550,890);self.setMinimumSize(1120,680)
@@ -438,7 +536,7 @@ class Terminal(QWidget):
             scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             page=QWidget();l=box(page,gap=10,m=3);scroll.setWidget(page);self.stack.addWidget(scroll);self.pages.append(l)
         l,settings,api,orderspage=self.pages;self.initorders(orderspage)
-        overview=card(l,0,12)
+        overview=card(l,0,12);self.overview=overview.parentWidget()
         overview.parentWidget().setStyleSheet('QFrame#panel{background:#11263a;border:1px solid #23465c;border-radius:12px}')
         self.modebadge=label('',12,A,True);self.summarytime=label('',11,SUB)
         row(overview,self.modebadge,None,self.summarytime)
@@ -473,6 +571,8 @@ class Terminal(QWidget):
         self.amount.currentTextChanged.connect(self.budget);self.orders.currentTextChanged.connect(self.budget)
         self.maxtext=label('',12,G,True);l.addWidget(self.maxtext)
         self.disclose=label('Hedef +%4  •  Stop −%2\nİlk stopta oturum biter. Zarar stopu aşabilir.',12,SUB);self.disclose.setWordWrap(True);l.addWidget(self.disclose)
+        self.details=Insights();l.addWidget(self.details)
+        self.nextbook=self.nextsample=0;self.selection_id=0
         l.addStretch()
         self.notice=label('',12,G,True);self.notice.setWordWrap(True);right.addWidget(self.notice)
         self.accept=btn('Devam Et  •  Gerçek işlem',self.start,'main');self.accept.setMinimumHeight(41);right.addWidget(self.accept)
@@ -518,13 +618,13 @@ class Terminal(QWidget):
         self.timer=QTimer(self);self.timer.timeout.connect(self.step);self.timer.start(300)
 
     def layout_mode(self):
-        lite=self.cfg.get('simple',True)
+        lite=self.cfg.get('simple',False)
         self.simple.setText('Ayrıntılı görünüm' if lite else 'Sade görünüm')
         for q in self.tickers.values():q.setVisible(not lite)
-        self.orbit.setVisible(not lite)
+        self.orbit.setVisible(not lite);self.details.setVisible(not lite)
         self.maxtext.setVisible(not lite or not self.budgetpanel.isHidden())
     def toggle_simple(self):
-        self.cfg['simple']=not self.cfg.get('simple',True)
+        self.cfg['simple']=not self.cfg.get('simple',False)
         self.layout_mode();self.preferences()
     def expandchart(self):
         enlarged=self.scanpanel.isVisible()
@@ -609,12 +709,14 @@ class Terminal(QWidget):
         self.budgetbtn.setText('Alım sınırı   •   '+self.orders.currentText()+' × '+self.amount.currentText()+' USDT   '+('▾' if self.budgetpanel.isHidden() else '▴'))
     def budget(self,*_):
         self.budgetlabel()
+        self.details.amount=self.amount.currentText()
         self.lastfailure=None
         self.maxtext.setText('Oturum toplamı ≤ %.2f USDT + ücret'%(float(self.amount.currentText())*int(self.orders.currentText())))
         self.preferences()
     def preferences(self,*_):
         if not hasattr(self,'switches'):return
         opts={k:c.isChecked() for k,c in self.switches.items()}
+        self.details.hidden=opts["hide"];self.details.render_data()
         self.cfg.update(**opts,interval=self.interval.currentText(),cadence=self.cadence.currentText(),tf=self.inter.currentText(),sort=self.sort.currentText(),scope=self.scope.currentText(),stars=list(self.selwatch),orders=self.orders.currentText(),amount=self.amount.currentText())
         self.chart.ema=opts['ema'];self.chart.volume=opts['volume'];self.chart.update()
         if not self.testmode:
@@ -664,6 +766,9 @@ class Terminal(QWidget):
     def star(self):
         self.selwatch.symmetric_difference_update({self.selected});self.fav.setText('★' if self.selected in self.selwatch else '☆');self.filter()
     def choose(self,s):
+        if s!=self.details.symbol:
+            self.selection_id+=1;self.nextbook=self.nextsample=time.monotonic()+.25
+            self.details.clear(s)
         self.selected=s
         for symbol,q in self.tickers.items():q.active=symbol==s;q.update()
         for frame,b in self.frames.items():
@@ -718,7 +823,7 @@ class Terminal(QWidget):
         rows=C.ranked_signals(self.strategy)
         fill(tbl,[[x[0],(x[5],A if x[5]=='İzle' else SUB),(pct(x[6]),color(x[6])),f'{x[7]:.1f}',f'{x[8]:.2f}',f'{x[4]:.3f}'] for x in rows if mode==0 or x[5]=='İzle'])
     def refresh(self):
-        self.nextmarket=self.nextstrategy=self.nextchart=self.nextsummary=0;self.paintstrategy();self.again()
+        self.nextmarket=self.nextstrategy=self.nextchart=self.nextsummary=self.nextbook=self.nextsample=0;self.paintstrategy();self.again()
     def launch(self,kind,fn):
         if kind in self.busy:return
         self.busy.add(kind)
@@ -729,6 +834,7 @@ class Terminal(QWidget):
         threading.Thread(target=work,daemon=True).start()
     def render_summary(self):
         available=C.vault.exists() or self.testmode
+        self.overview.setVisible(available)
         data=self.summarydata if available else None
         self.summarytime.setText(pnl.stamp(data[0])[-8:] if data else '')
         paused=C.entry_pause()
@@ -763,7 +869,7 @@ class Terminal(QWidget):
         self.halt.setVisible(self.trading)
         self.accept.setText('Devam Et  •  Emir kontrolü' if C.lock.exists() else 'Devam Et  •  Gerçek işlem')
         if self.old:self.notice.setText('Önceki sürüm açık. Bu ekran izleme modunda.')
-        elif not self.trading and not C.vault.exists():self.notice.setText('API sekmesinde bağlantıyı test edip kaydedin.')
+        elif not self.trading and not C.vault.exists():self.notice.setText('Piyasa izleme   •   Hesap bağlı değil.')
         elif not self.trading and C.lock.exists():self.notice.setText('Önceki emir doğrulanacak. Bu adım yeni alım açmaz.')
         elif not self.trading and pause:self.notice.setText('Alım molası aktif. Piyasa takibi sürüyor.')
         elif not self.trading and self.lastfailure:
@@ -857,6 +963,15 @@ class Terminal(QWidget):
             elif kind=='update':
                 self.pending=v
                 self.updateinfo.setText(('Sürüm doğrulanamadı. Yeniden denenecek.' if err else ('Güncelleme hazır' if v else 'Yeni sürüm bulunamadı'))+' • '+stamp)
+            elif kind in ('book','sample'):
+                if v and v[0]!=self.selection_id:continue
+                data=v[1] if v else None
+                if kind=='book':
+                    self.nextbook=now+(err or 6)
+                    self.details.setbook(data)
+                else:
+                    self.nextsample=now+(err or min(60,901-time.time()%900))
+                    self.details.sample=data;self.details.render_data()
             elif kind=='market':
                 self.nextmarket=now+(err or int(self.interval.currentText()))
                 self.mov=v or [];self.tick={x[0]:x for x in self.mov};self.orbit.data=self.mov;self.orbit.update()
@@ -876,6 +991,8 @@ class Terminal(QWidget):
                 self.strategy=v[1] if v else [];new={x[0] for x in self.strategy if x[5]=='İzle'}
                 if v and not self.first and new-self.lastsignal and self.cfg.get('beep'):QApplication.beep()
                 if v:self.lastsignal=new;self.first=False
+                self.details.pool={x[0] for x in self.strategy} if v else None
+                self.details.render_data()
                 self.scnt.setText(f'{len(self.strategy)} çift    •    {len(new)} sinyal')
                 self.scnt.setStyleSheet('color:'+(A if new else SUB)+';font-weight:600')
                 self.sstat.setText('Kapanmış 15 dk mumlar    •    '+stamp if v else 'Strateji verisi yok • Yeniden denenecek')
@@ -940,6 +1057,7 @@ class Terminal(QWidget):
             self.openstamp=0;self.openbtn.setText('Emir verisi eski • Yenile')
             self.orderhint='   |   Emir verisi eski';self.titleinfo()
             if not self.ordermode.currentIndex():self.orderStatus.setText('Son yanıt eski. Binance üzerinden doğrulayın.')
+        if self.details.stamp and now-self.details.stamp>20:self.details.setbook(None)
         if now<self.slow:
             self.net.setText('API sınırı • Bekliyor');return
         if now>=self.nextsummary and not self.testmode and C.vault.exists() and 'summary' not in self.busy:
@@ -947,9 +1065,13 @@ class Terminal(QWidget):
             self.launch('summary',lambda:(revision,pnl.report()))
         if now>=self.nextopen:self.queryorders()
         if now>=self.nextorders and self.ordermode.currentIndex() and self.stack.currentIndex()==3:self.queryorders(True)
-        if not self.cfg.get('simple',True) and now>=self.nexttrace:
+        if not self.cfg.get('simple',False) and now>=self.nexttrace:
             symbols=tuple(self.tickers)
             self.launch('traces',lambda:{s:[float(b[4]) for b in C.get('klines',symbol=s,interval='1h',limit=25)] for s in symbols})
+        if not self.cfg.get('simple',False) and self.stack.currentIndex()==0:
+            symbol,rev=self.selected,self.selection_id
+            if now>=self.nextbook:self.launch('book',lambda pair=symbol,r=rev:(r,insights.depth(pair)))
+            if now>=self.nextsample:self.launch('sample',lambda pair=symbol,r=rev:(r,insights.sample(pair)))
         if now>=self.nextmarket:self.launch('market',self.feed.fetch)
         if now>=self.nextstrategy:self.launch('strategy',C.scan)
         if now>=self.nextchart:

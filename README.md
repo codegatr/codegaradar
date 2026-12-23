@@ -27,7 +27,7 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-2.5.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-2.6.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
  
 ## Hızlı hareketler
 
@@ -54,8 +54,18 @@ Yeni bir yerel emir planı oluştuğunda grafik ilgili pariteye geçer. Stop, al
 
 ## Sade görünüm ve alım molası
 
-Uygulama sade görünümle başlar. Ayrıntılı görünüm fiyat kartlarını ve radarı geri getirir. Alım sınırı düğmesi oturum ayarlarını açar. Bu bilgisayarda anahtar kaydı yoksa piyasa izlenebilir. Açık emirler ve kişisel rapor için bağlantı gerekir.
+Uygulama ayrıntılı görünümle başlar. Sade görünüm fiyat kartlarını, derinliği ve radarı gizler. Tercihiniz bu bilgisayarda saklanır. Alım sınırı düğmesi oturum ayarlarını açar. Bu bilgisayarda anahtar kaydı yoksa piyasa izlenebilir. Açık emirler ve kişisel rapor için bağlantı gerekir.
 
 Son 24 saatte bu bilgisayarın yerel bot günlüğüne iki veya daha fazla stop kaydedilmişse yeni alımlar durur. En erken yeniden başlama zamanı işlem panelinde görünür. Sürenin dolması kendi başına yeni bir oturum başlatmaz. Başka bilgisayarların kayıtları ve manuel işlemler bu sayaca dahil değildir. Önceden gönderilmiş emirler iptal edilmez. Bu önlem zararları sınırlamayı amaçlar ve kayıp miktarını garanti etmez.
 
 Özet, kayıtlı bot işlemleri için gerçekleşen net sonucu ve açık tahmini ayrı gösterir. Bağlı iki satışın miktarı bir kez sayılır. Tahminde, Spot bakiyesinin karşılayabildiği ve emirlerde doğrulanan kalan satış miktarı kullanılır. Kapsam dışında kalan küçük bakiyeler ve gelecek satış komisyonu dahil değildir. Veriler uyumsuzsa tahmin gösterilmez.
+
+## Derinlik ve giriş koşulları
+
+İşlem sekmesinde ayrıntılı görünüm açıkken seçilen paritenin ilk beş alış ve satış kademesi gösterilir. Fiyat ve adetler yaklaşık altı saniyede bir yenilenen anlık görüntülerdir. 20 saniyeden eski derinlik verileri gizlenir. Alış ve satış yüzdeleri görünen kademelerin toplam adet payıdır. Bu oran yön tahmini değildir.
+
+USDT paritelerinde seçili tutarın ilk 20 satış kademesinde karşılanabildiği durumda miktar ağırlıklı ortalama fiyat ve en iyi satış fiyatından farkı gösterilir. Komisyon ve miktar yuvarlaması dahil değildir. Bu hesaplama limit emri yerleştirme biçimini değiştirmez.
+
+Koşul kartı grafikten bağımsız olarak kapanmış 15 dakikalık mumları ve anlık makası kullanır. Tarama kapsamı ayrı kontrol edilir. Beş koşulun sağlanması işlem garantisi vermez. Bakiye, alım molası ve mevcut işlem kısıtları geçerlidir. Bu panel herhangi bir emir göndermez.
+
+Tasarımda [Hummingbot piyasa verisi belgelerindeki](https://hummingbot.org/strategies/v2-strategies/data/) derinlik ve miktara göre fiyat sorgusu yaklaşımından yararlanıldı. Veriler doğrudan [Binance Spot API](https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/market) üzerinden alınır. Hummingbot kurulumu gerekmez.

@@ -161,15 +161,35 @@ class Tests(unittest.TestCase):
         with TemporaryDirectory() as folder,patch.object(t.C,'folder',Path(folder)),patch.object(t.C,'vault',Path(folder)/'missing'),patch.object(t.C,'lock',Path(folder)/'none'),patch.object(t.C,'legacy',return_value=False),patch.object(sys,'argv',['app','--test']):
             w=t.Terminal()
             w.timer.stop()
-            self.assertTrue(w.orbit.isHidden())
-            w.simple.click()
             self.assertFalse(w.orbit.isHidden())
+            w.simple.click()
+            self.assertTrue(w.orbit.isHidden())
             w.testmode=False
             w.tab(0)
             self.assertTrue(w.accept.isHidden())
             w.openbtn.click()
             self.assertEqual(w.stack.currentIndex(),2)
             w.close()
+
+    def test_orderbook(self):
+        import insights as m
+        D=m.D
+        asks=[(D('2'),D('2')),(D('3'),D('2'))]
+        self.assertEqual(m.impact(asks,'7'),(D(7)/3,(D(7)/3/2-1)*100))
+        self.assertEqual(m.impact(asks,'2'),(D(2),D(0)))
+        self.assertIsNone(m.impact(asks,'11'))
+        self.assertTrue(m.percent(D('.00003')).startswith('<'))
+        for raw in [dict(bids=[],asks=[]),dict(bids=[['3','1']],asks=[['2','1']])]:
+            with patch.object(m.C,'get',return_value=raw):
+                with self.assertRaises(ValueError):m.depth('TESTUSDT')
+
+    def test_insight_thresholds(self):
+        import insights as m
+        def metrics(move,rsi,vol,spread):
+            return [r[2] for r in m.checks(('TEST',0,3,('',move,rsi,vol,2,1)),spread)]
+        self.assertEqual(metrics(3,50,1.5,m.D('.15')),[True]*5)
+        self.assertEqual(metrics(0,70,1.4,m.D('.151')),[True,False,False,False,False])
+        self.assertIsNone(metrics(1,60,2,None)[-1])
 
 if __name__=='__main__':
     unittest.main()
