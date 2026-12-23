@@ -38,6 +38,34 @@ def analyse(bars):
     return label,move,r,vol,fast,slow
 
 cache={}
+motion=(0,{})
+def measure_speed(rows):
+    global motion
+    # Publish one immutable snapshot for both UI and trading scans.
+    speed={}
+    for s,quote,flag,p,change,rate,ratio,spread,seconds,*_ in rows:
+        if (seconds or 0)<40 or rate is None or rate*seconds/60<30 or not ratio or spread is None:continue
+        speed[s]=(abs(change)*60/seconds,min(ratio,20),rate,change)
+    motion=(time.monotonic(),speed)
+
+def speeds():
+    timestamp,values=motion
+    return values if time.monotonic()-timestamp<90 else {}
+
+def shortlist(pool,limit):
+    ranked=sorted(pool,reverse=True)
+    chosen=ranked[:limit]
+    speed=speeds()
+    movers=[t for t in ranked[limit:] if t[1] in speed and speed[t[1]][0]>=.15]
+    return chosen+sorted(movers,key=lambda t:speed[t[1]],reverse=True)[:15]
+
+def ranked_signals(rows):
+    speed=speeds()
+    def priority(row):
+        movement,ratio,rate,change=speed.get(row[0],(0,0,0,0))
+        return row[5]=='İzle',change>0 and ratio>=2,movement if change>0 else 0,row[8]
+    return sorted(rows,key=priority,reverse=True)
+
 def scan(limit=40):
     products=get('products',includeEtf='false')['data']
     supply={x['s']:float(x.get('cs') or 0) for x in products if x.get('q')=='USDT' and x.get('st')=='TRADING' and not any(k in str(x.get('tags')).lower() for k in ('stablecoin','monitoring','leveraged','stock','etf'))}
@@ -70,7 +98,7 @@ def scan(limit=40):
             raise
         except Exception:return
     with ThreadPoolExecutor(5) as ex:
-        rows=list(filter(None,ex.map(one,sorted(pool,reverse=True)[:limit])))
+        rows=list(filter(None,ex.map(one,shortlist(pool,limit))))
     if not rows:raise ValueError('Mum verisi alınamadı')
     return len(pool),rows
 
@@ -173,7 +201,7 @@ def trade(keys,event,out,max_orders=2,amount='7.49'):
         last=None
         while count<max_orders and not event.is_set():
             _,rows=scan()
-            for row in sorted(rows,key=lambda x:-x[8]):
+            for row in ranked_signals(rows):
                 if event.is_set():return
                 if row[0]==last or row[5]!='İzle':continue
                 active=execute(keys,row,event,amount)
@@ -296,7 +324,9 @@ class Pulse:
             self.updated=time.time()
         ticks=public('ticker/24hr')
         prices={t['symbol']:float(t['priceChangePercent']) for t in ticks}
-        return [( *x,prices[x[0]]) for x in self.measure(ticks,time.time())]
+        rows=[(*x,prices[x[0]]) for x in self.measure(ticks,time.time())]
+        measure_speed(rows)
+        return rows
     def measure(self,ticks,now):
         fresh={}
         rows=[]

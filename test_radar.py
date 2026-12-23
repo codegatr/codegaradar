@@ -38,5 +38,45 @@ class Tests(unittest.TestCase):
             with self.assertRaises(InvalidSignature):
                 u.verify('another.exe',data,sig)
 
+    def test_speed(self):
+        import core as c
+        with patch.object(c,'motion',(0,{})):
+            pool=[(100-i,str(i)) for i in range(60)]
+            c.measure_speed([('49','USDT','Up',1,1,80,4,.01,60),
+                             ('50','USDT','Down',1,-5,1,5,.01,60)])
+            self.assertEqual(c.shortlist(pool,40),pool[:40]+[pool[49]])
+            with patch.object(c.time,'monotonic',return_value=c.motion[0]+91):
+                self.assertEqual(c.shortlist(pool,40),pool[:40])
+
+    def test_tabs(self):
+        import terminal as t
+        import sys
+        app=t.QApplication.instance() or t.QApplication([])
+        with patch.object(sys,'argv',['radar','--test']),patch.object(t.C,'legacy',return_value=False),patch.object(t.Terminal,'orderread',lambda self:None):
+            w=t.Terminal()
+            w.timer.stop()
+            def fake(kind,fn):
+                if kind in ('orders','history'):
+                    w.bus.put((kind,fn(),0))
+            w.launch=fake
+            w.tab(0)
+            w.step();w.step()
+            self.assertIn('2 açık emir',w.openbtn.text())
+            w.tab(3);w.ordermode.setCurrentIndex(1)
+            w.step();w.step()
+            self.assertIn('Son 50',w.orderStatus.text())
+            self.assertIn('2 açık emir',w.windowTitle())
+            w.tab(1);w.nextopen=0;w.step()
+            self.assertEqual(w.bus.get()[0],'orders')
+            w.openstamp=t.time.monotonic()-45;w.step()
+            self.assertIn('eski',w.openbtn.text())
+            w.showopen();w.step();w.step()
+            self.assertEqual(len(w.ordersData),2)
+            w.mode.setCurrentIndex(4)
+            w.mov=[('TEST','USDT','Up',1,3,90,4,.01,55,123,10)]
+            w.paintstrategy()
+            self.assertEqual(w.candidates.rowCount(),1)
+            w.close()
+
 if __name__=='__main__':
     unittest.main()

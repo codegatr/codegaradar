@@ -13,7 +13,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 BRAND = 'CODEGA RADAR - BOT'
-CURRENT = '2.1.1'
+CURRENT = '2.2.0'
 REPO = 'codegatr/codegaradar'
 PUBLIC = '0329d929834de49dc253bdaa7ee505e5d50e2bbb7b3ebd24f501bb8d4e6804ec'
 

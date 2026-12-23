@@ -6,7 +6,7 @@ Windows için Binance Spot terminali. Piyasa taraması ve mum grafikleri anahtar
 
 [Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) EXE dosyasını yazabildiğiniz ayrı bir klasöre indirin. Kılavuzu aynı klasöre koyabilirsiniz. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
 
-- **Emirler → Tüm açık emirler** tüm Spot paritelerindeki emirleri gösterir. Bu ekran açıkken başarılı sorgular 30 saniyede bir yenilenir. Başlıktaki emir sayısının yanında sorgu saati vardır.
+- **Emirler → Tüm açık emirler** tüm Spot paritelerindeki emirleri gösterir. Açık emirler her sekmede 15 saniyede bir sorgulanır. Sayaca tıklayarak listeyi açabilirsiniz. Parite geçmişi açıkken 30 saniyede bir yenilenir. Başlıktaki emir sayısının yanında sorgu saati vardır.
 - **Seçili parite geçmişi** grafikteki paritenin son 50 emrini listeler. Dolan, kalan, yüzde, durum ve tetik fiyatını kontrol edin. İptal edilmiş emrin dolmayan kısmı açık emir değildir. Aynı gruptaki bağlı satışlar tek pozisyona ait olabilir.
 - **API** sekmesinde kendi HMAC bilgilerinizi kullanın. Çekim ve transfer yetkisi vermeyin. İsteğe bağlı kayıt Windows DPAPI ile kullanıcı hesabında saklanır. Bilgileri ve günlükleri depoya eklemeyin.
 - **İşlem → Devam Et • Gerçek işlem** gerçek parayla otomatik alım satımı başlatır. Önce tutarı ve alım sayısını kontrol edin. Tek oturumda en fazla iki alım, alım başına 6–7,49 USDT ve ayrıca komisyon uygulanabilir. İlk stop sonrası yeni alımlar durur. Stop fiyatı ve gerçekleşme garanti edilmez.
@@ -27,4 +27,12 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-2.1.1.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-2.2.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+ 
+## Hızlı hareketler
+
+Tarama menüsündeki Hızlı hareketler ekranı, güncel veri gelen Spot paritelerini ölçüm süresine göre dakikaya çevrilmiş mutlak fiyat değişimiyle sıralar. Ölçüm en az 40 saniye gerektirir. İşlem hızı son işlem kimliklerinin farkından tahmin edilir.
+
+Strateji, uygun USDT havuzunda günlük hacmi en yüksek 40 pariteye ek olarak en az 30 işlem ve dakikada en az %0,15 mutlak fiyat değişimi gözlenen en fazla 15 pariteyi inceler. 90 saniyeden eski hız ölçümleri kullanılmaz. Sinyal koşullarını sağlayanlar arasında yukarı yönlü ve normal hızının en az iki katına çıkmış pariteler önceliklidir. Bu sıralama kârlılık tahmini değildir.
+
+Açık pozisyon sırasında piyasa taraması sürer. Yeni alım için önceki pozisyonun hedefle kapanması, kalan oturum hakkı ve farklı bir uygun parite gerekir. Stop veya belirsiz emir durumunda yeni alım durur.

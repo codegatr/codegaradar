@@ -183,7 +183,7 @@ class Terminal(QWidget):
                         self.selected=fields[2];break
             except OSError:pass
         self.selected=self.order.get('symbol',self.selected)
-        self.scanstamp='Taranıyor';self.orderhint='';self.initialorders=True
+        self.scanstamp='Taranıyor';self.orderhint='';self.nextopen=0;self.openstamp=0
         self.top=box(self,m=14,gap=10)
         head=box(None,True,10);self.top.addLayout(head);head.addWidget(Mark())
         head.addWidget(label('CODEGA',20,T,True));head.addWidget(label('RADAR - BOT',20,A,True));head.addWidget(label('  '+updater.CURRENT+'    /    BINANCE SPOT',12,SUB,True));head.addStretch()
@@ -223,7 +223,7 @@ class Terminal(QWidget):
         self.chart=Chart();ch.addWidget(self.chart,1)
         self.info=label('Grafiği büyütmek için fare tekerleğini kullanın.',11,SUB);ch.addWidget(self.info)
         st=card(mid,43,12)
-        self.mode=combo(['Strateji','Sadece sinyaller','Emir günlüğü','Sanal test'])
+        self.mode=combo(['Strateji','Sadece sinyaller','Emir günlüğü','Sanal test','Hızlı hareketler'])
         self.mode.currentIndexChanged.connect(self.paintstrategy)
         self.scnt=label('—',12,SUB)
         row(st,label('Tarama',17,T,True),self.scnt,None,self.mode)
@@ -234,6 +234,8 @@ class Terminal(QWidget):
         for i,n in enumerate(['İşlem','Ayarlar','API','Emirler']):
             self.tabs.append(btn(n,lambda i=i:self.tab(i)))
         row(right,*self.tabs)
+        self.openbtn=btn('Spot emirleri sorgulanıyor…',self.showopen)
+        right.addWidget(self.openbtn)
         self.stack=QStackedWidget();right.addWidget(self.stack,1)
         self.pages=[]
         for j in range(4):
@@ -272,7 +274,7 @@ class Terminal(QWidget):
         for key,txt,d in [('ema','EMA çizgileri',True),('volume','Hacim sütunları',True),('beep','Yeni strateji sinyalinde ses',False),('hide','Tutarları gizle',False)]:
             c=QCheckBox(txt);c.setChecked(self.cfg.get(key,d));settings.addWidget(c);self.switches[key]=c;c.toggled.connect(self.preferences)
         settings.addWidget(label('Strateji kuralları',15,T,True))
-        hint=label('15 dk kapanış > EMA 9 > EMA 21\nRSI 50–70  •  Hacim ≥ 1,5 kat\nSaatlik artış %0–3  •  Giriş makası ≤ %0,15\n\nGörüntü ayarları gerçek emir kurallarını değiştirmez. Hızlı tarama yalnızca gözlem içindir.',12,SUB)
+        hint=label('15 dk kapanış > EMA 9 > EMA 21\nRSI 50–70  •  Hacim ≥ 1,5 kat\nSaatlik artış %0–3  •  Giriş makası ≤ %0,15\n\nGörüntü ayarları gerçek emir kurallarını değiştirmez. Hızlanan uygun USDT pariteleri de stratejiye girer. Hız tek başına alım sinyali değildir.',12,SUB)
         hint.setWordWrap(True);settings.addWidget(hint)
         settings.addWidget(btn('Geçmiş test raporu',lambda:self.file('Strateji.html')))
         settings.addWidget(btn('Gece karşılaştırması',lambda:self.file('Gece-karsilastirma.txt')))
@@ -314,10 +316,12 @@ class Terminal(QWidget):
     def moreorders(self):
         self.pagecap+=15;self.paintorders()
     def again(self,*_):
-        self.refreshid+=1;self.nextorders=0;self.pagecap=10
+        self.refreshid+=1;self.nextopen=0;self.nextorders=0;self.pagecap=10
         self.ordersData=[];self.paintorders();self.orderStatus.setText('Binance yanıtı bekleniyor…')
-    def queryorders(self):
-        rev=self.refreshid;symbol=self.selected if self.ordermode.currentIndex() else ''
+    def showopen(self):
+        self.ordermode.setCurrentIndex(0);self.tab(3);self.nextopen=0
+    def queryorders(self,history=False):
+        rev=self.refreshid;symbol=self.selected if history else ''
         def get():
             if self.testmode:
                 return rev,symbol,[dict(symbol='TESTUSDT',type=t,origQty='100',executedQty=v,price='0.085',stopPrice='0.0801',side='SELL',orderListId=1,status='NEW',time=int(time.time()*1000)) for t,v in [('LIMIT_MAKER','25'),('STOP_LOSS','0')]],''
@@ -327,7 +331,7 @@ class Terminal(QWidget):
                 data=C.signed(keys,'allOrders',symbol=symbol,limit=50) if symbol else C.signed(keys,'openOrders')
                 return rev,symbol,sorted(data,key=lambda a:(a['time'],a['orderId']),reverse=True),''
             except Exception as e:return rev,symbol,[],friendly(e)
-        self.launch('orders',get)
+        self.launch('history' if history else 'orders',get)
     def paintorders(self):
         while self.orderbox.count():
             obj=self.orderbox.takeAt(0).widget()
@@ -372,7 +376,9 @@ class Terminal(QWidget):
         self.paintorders()
     def tab(self,i):
         self.stack.setCurrentIndex(i);self.guard()
-        if i==3 and time.monotonic()>=self.nextorders:self.again()
+        if i==3:
+            if self.ordermode.currentIndex():self.nextorders=0
+            else:self.nextopen=0
         for k,b in enumerate(self.tabs):b.setStyleSheet('background:#183e40;color:#52efc1;border-color:#28625e' if i==k else '')
     def orderread(self):
         try:self.order=json.loads(C.lock.read_text(encoding='utf8')) if C.lock.exists() else {}
@@ -410,10 +416,18 @@ class Terminal(QWidget):
         self.pulsecount.setText(str(len(data))+' / '+str(len(self.feed.pairs))+' çift')
         if _ and hasattr(self,'switches'):self.preferences()
     def candidate(self,i,j):
-        if self.mode.currentIndex()<2:self.choose(self.candidates.item(i,0).text())
+        if self.mode.currentIndex() in (0,1,4):self.choose(self.candidates.item(i,0).text())
     def paintstrategy(self,*_):
         if not hasattr(self,'candidates'):return
         mode=self.mode.currentIndex();tbl=self.candidates
+        if mode==4:
+            tbl.setColumnCount(6);tbl.setHorizontalHeaderLabels(['Parite','Süre','Fiyat %','İşlem/dk','Hız ×','Makas %'])
+            rows=[x for x in self.mov if (x[8] or 0)>=40 and x[5] is not None]
+            rows.sort(key=lambda x:(abs(x[4])/x[8],x[5]),reverse=True)
+            fill(tbl,[[x[0],f'{x[8]:.0f} sn',(pct(x[4]),color(x[4])),f'{x[5]:.0f}',f'{x[6]:.1f}×' if x[6] else '—',f'{x[7]:.3f}' if x[7]!=None else '—'] for x in rows])
+            self.sstat.setText('Dakikalık mutlak fiyat hareketine göre • Tüm Spot' if rows else 'İlk ölçüm için en az 40 sn bekleniyor')
+            return
+        self.sstat.setText('Kapanmış 15 dk mumlar    •    '+self.scanstamp)
         if mode in [2,3]:
             tbl.setColumnCount(1);tbl.setHorizontalHeaderLabels(['Yerel günlük  •  TSİ' if mode==2 else 'Sanal karşılaştırma  •  Gerçek hesap verisi içermez'])
             lines=[]
@@ -430,7 +444,7 @@ class Terminal(QWidget):
             except Exception:pass
             fill(tbl,[[l] for l in lines] or [['Henüz kayıt yok']]);return
         tbl.setColumnCount(6);tbl.setHorizontalHeaderLabels(['Parite','Durum','1 sa %','RSI','Hacim ×','Makas %'])
-        rows=sorted(self.strategy,key=lambda r:(r[5]!='İzle',-r[8]))
+        rows=C.ranked_signals(self.strategy)
         fill(tbl,[[x[0],(x[5],A if x[5]=='İzle' else SUB),(pct(x[6]),color(x[6])),f'{x[7]:.1f}',f'{x[8]:.2f}',f'{x[4]:.3f}'] for x in rows if mode==0 or x[5]=='İzle'])
     def refresh(self):
         self.nextmarket=self.nextstrategy=self.nextchart=0;self.paintstrategy();self.again()
@@ -536,6 +550,7 @@ class Terminal(QWidget):
                 self.mstat.setText(('Son ölçüm  '+stamp+'    •    İşlem hızı tahmini') if v else 'Veri kesildi • Yeniden denenecek')
                 self.net.setText('●  CANLI VERİ' if v else '●  VERİ YOK');self.net.setStyleSheet('color:'+(A if v else R))
                 self.filter();self.updateprice();self.orderdisplay()
+                if self.mode.currentIndex()==4:self.paintstrategy()
                 for s,(value,d) in self.tickers.items():
                     x=self.tick.get(s);value.setText(fmt(x[3]) if x else '—');d.setText(pct(x[10]) if x else '—');d.setStyleSheet('color:'+color(x[10] if x else 0))
             elif kind=='strategy':
@@ -552,14 +567,23 @@ class Terminal(QWidget):
                 self.nextchart=now+(err or int(self.interval.currentText()))
                 self.chart.bars=v[2] if v else [];self.chart.msg='Grafik güncellenemedi';self.chart.update()
                 self.info.setText('Güncel mum dahil    •    Tekerlekle yakınlaştır    •    '+stamp if v else 'Veri alınamadı')
-            elif kind=='orders':
-                if not v or v[0]!=self.refreshid:continue
-                _,symbol,self.ordersData,msg=v;self.nextorders=now+(90 if msg else 30)
-                count=len(self.ordersData)
+            elif kind in ('orders','history'):
+                history=kind=='history'
+                if v and v[0]!=self.refreshid:continue
+                _,symbol,data,msg=v or (0,'',[],'Emirler alınamadı')
+                count=len(data)
+                if history:self.nextorders=now+(90 if msg else 30)
+                else:
+                    self.nextopen=now+(90 if msg else 15)
+                    self.openstamp=now if not msg else 0
+                    summary='Emirler alınamadı' if msg else str(count)+' açık emir'
+                    self.orderhint='   |   '+summary+'  '+stamp
+                    self.titleinfo()
+                    self.openbtn.setText(summary+'   •   '+stamp+'   ›')
+                    self.openbtn.setStyleSheet('color:'+(R if msg else A if count else SUB))
+                if history!=bool(self.ordermode.currentIndex()):continue
+                self.ordersData=data
                 note=('Son 50 emir • '+symbol) if symbol else 'Tüm pariteler'
-                self.initialorders=False
-                self.orderhint='   |   '+('Emirler alınamadı' if msg else (symbol+' geçmişi' if symbol else str(count)+' açık emir'))+'  '+stamp
-                self.titleinfo()
                 if not msg and not symbol and not count:note='Açık Spot emri bulunmuyor'
                 self.orderStatus.setText(msg or (note+'   /   '+str(count)+' emir   •   '+stamp+('   /   Bağlı satışlar tek pozisyona ait olabilir.' if any(a.get('orderListId',-1)>=0 for a in self.ordersData) else '')))
                 self.paintorders()
@@ -570,21 +594,29 @@ class Terminal(QWidget):
                 if v and v.startswith('Kontrol başarılı') and self.savekey.isChecked():self.key.clear();self.secret.clear()
                 self.keystatus.setText('Şifreli kayıt bulundu' if C.vault.exists() else 'Kayıt bulunamadı');self.again();self.guard()
             elif kind=='trade':
+                if 'gönderildi' in v:self.nextopen=0
                 msg='Hesap doğrulandı. Sinyal bekleniyor.' if self.cfg.get('hide') and 'USDT serbest' in v else v
                 self.notice.setText(msg);self.foot.setText(msg)
             elif kind=='done':
+                self.nextopen=0
                 self.trading=False;self.recovering=False;self.stack.widget(2).setEnabled(True);self.testbtn.setEnabled(True);self.guard()
         self.clock.setText(time.strftime('%d.%m.%Y    %H:%M:%S'))
         self.updates(now)
         if now>=self.nextlegacy:
             self.nextlegacy=now+12;self.launch('legacy',C.legacy)
         if now>=self.nextlocal:
-            self.nextlocal=now+4;self.orderread();self.orderdisplay()
+            self.nextlocal=now+4;previous=self.order;self.orderread();self.orderdisplay()
+            if previous!=self.order:self.nextopen=0
             if not self.trading and self.foot.text()=='Yükleniyor…':self.foot.setText('Yerel izleme    /    Emirler Binance üzerinden doğrulanmalıdır.')
             self.guard()
+        if self.openstamp and now-self.openstamp>40:
+            self.openstamp=0;self.openbtn.setText('Emir verisi eski • Yenile')
+            self.orderhint='   |   Emir verisi eski';self.titleinfo()
+            if not self.ordermode.currentIndex():self.orderStatus.setText('Son yanıt eski. Binance üzerinden doğrulayın.')
         if now<self.slow:
             self.net.setText('API sınırı • Bekliyor');return
-        if now>=self.nextorders and (self.initialorders or self.stack.currentIndex()==3):self.queryorders()
+        if now>=self.nextopen:self.queryorders()
+        if now>=self.nextorders and self.ordermode.currentIndex() and self.stack.currentIndex()==3:self.queryorders(True)
         if now>=self.nextmarket:self.launch('market',self.feed.fetch)
         if now>=self.nextstrategy:self.launch('strategy',C.scan)
         if now>=self.nextchart:

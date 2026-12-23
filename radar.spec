@@ -22,7 +22,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='CODEGA-RADAR-BOT-2.1.1',
+    name='CODEGA-RADAR-BOT-2.2.0',
     version='version.txt',
     debug=False,
     bootloader_ignore_signals=False,
