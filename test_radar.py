@@ -100,5 +100,23 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             calculate('ABCUSDT',[dict(buy,commissionAsset='BNB')],DAY,None,True)
 
+    def test_balance_threshold(self):
+        import core as c
+        rights=dict(enableWithdrawals=False,ipRestrict=True,enableReading=True,enableSpotAndMarginTrading=True)
+        account=dict(canTrade=True,balances=[dict(asset='USDT',free='7.29')])
+        with patch.object(c,'signed',side_effect=lambda keys,path: rights if path=='permissions' else account):
+            self.assertEqual(c.check(None),c.D('7.29'))
+            self.assertEqual(c.check(None,'7.00'),c.D('7.29'))
+            with self.assertRaises(ValueError):c.check(None,'7.49')
+            for amount in ('6.00','6.50','7.00','7.49'):
+                required=c.D(amount)+c.D('0.02')
+                account['balances'][0]['free']=str(required)
+                self.assertEqual(c.check(None,amount),required)
+                account['balances'][0]['free']=str(required-c.D('0.00000001'))
+                with self.assertRaises(ValueError):c.check(None,amount)
+                self.assertEqual(c.check(None),required-c.D('0.00000001'))
+            rights['enableWithdrawals']=True
+            with self.assertRaises(ValueError):c.check(None,'6.00')
+
 if __name__=='__main__':
     unittest.main()

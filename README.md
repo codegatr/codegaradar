@@ -27,7 +27,7 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-2.3.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-2.3.1.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
  
 ## Hızlı hareketler
 
@@ -44,3 +44,4 @@ Açık pozisyon sırasında piyasa taraması sürer. Yeni alım için önceki po
 Rapor yerel bot günlüğündeki emir kimliklerini Binance Spot gerçekleşmeleriyle eşleştirir. Manuel işlemler, yatırma ve çekmeler ile farklı botların işlemleri kapsam dışıdır. Her bağlı emir grubunda satışa düşen maliyet, komisyon sonrası alınan miktardan orantılı hesaplanır. Satılmayan miktar satış zararına eklenmez. Açık tahmin, açık gruplardaki kalan miktarın anlık fiyatı üzerinden hesaplanır. Kapalı gruplardaki küçük bakiyeler CSV sütununda yer alır. Bu değerler tüm cüzdanın günlük değişimini göstermez.
 
 Coin cinsinden ödenen ücretler işlem fiyatından USDT karşılığıyla gösterilir. Üçüncü bir varlıkla ödenen ücretler veya parite başına 1000 gerçekleşme sınırına ulaşılması gibi durumlarda ilgili sonuç dışarıda bırakılır ve kısmi rapor uyarısı gösterilir.
+Her alım öncesinde seçili tutar ve 0,02 USDT pay için yeterli serbest bakiye aranır. Bağlantı testi tek başına alım gücünü doğrulamaz.

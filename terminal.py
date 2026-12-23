@@ -274,7 +274,7 @@ class Terminal(QWidget):
         head.addWidget(label('CODEGA',20,T,True));head.addWidget(label('RADAR - BOT',20,A,True));head.addWidget(label('  '+updater.CURRENT+'    /    BINANCE SPOT',12,SUB,True));head.addStretch()
         self.net=label('●  Başlatılıyor',12,G,True);self.clock=label('',13,SUB,True)
         head.addWidget(self.net);head.addWidget(self.clock)
-        self.reportwin=None
+        self.lastfailure=None;self.reportwin=None
         head.addWidget(btn('24 sa K/Z',self.showreport,'main'))
         head.addWidget(btn('Yenile',self.refresh))
         head.addWidget(btn('Ayarlar',lambda:self.tab(1)))
@@ -453,6 +453,7 @@ class Terminal(QWidget):
         if p.exists():os.startfile(str(p))
         else:self.foot.setText(n+' bulunamadı.')
     def budget(self,*_):
+        self.lastfailure=None
         self.maxtext.setText('En çok %.2f USDT + komisyon'%(float(self.amount.currentText())*int(self.orders.currentText())))
         self.preferences()
     def preferences(self,*_):
@@ -557,6 +558,8 @@ class Terminal(QWidget):
         if self.old:self.notice.setText('Önceki sürüm açık. Bu ekran izleme modunda.')
         elif not self.trading and not C.vault.exists():self.notice.setText('API sekmesinde bağlantıyı test edip kaydedin.')
         elif not self.trading and C.lock.exists():self.notice.setText('Önceki emir doğrulanacak. Bu adım yeni alım açmaz.')
+        elif not self.trading and self.lastfailure:
+            self.notice.setText(self.lastfailure)
         elif not self.trading:
             self.notice.setText(('Devam Et gerçek işlemi başlatır. ' +self.maxtext.text()) if self.stack.currentIndex()==0 else 'Başlatmak için İşlem sekmesindeki tutarları inceleyin.')
     def forget(self):
@@ -581,7 +584,7 @@ class Terminal(QWidget):
     def start(self):
         if self.child or self.old or self.trading or self.testmode or self.stack.currentIndex()!=0 or 'probe' in self.busy:return
         if C.legacy():self.old=True;self.guard();return
-        self.trading=True;self.recovering=C.lock.exists();self.stop.clear();self.guard();self.testbtn.setEnabled(False);self.stack.widget(2).setEnabled(False)
+        self.lastfailure=None;self.trading=True;self.recovering=C.lock.exists();self.stop.clear();self.guard();self.testbtn.setEnabled(False);self.stack.widget(2).setEnabled(False)
         n=int(self.orders.currentText());amount=self.amount.currentText();existing=self.recovering
         self.notice.setText('Emir kaydı sorgulanıyor…' if existing else 'Oturum doğrulanıyor…')
         def run():
@@ -685,6 +688,9 @@ class Terminal(QWidget):
                 self.key.setEnabled(True);self.secret.setEnabled(True);self.testbtn.setEnabled(True);self.teststatus.setText(v or 'Bağlantı hatası')
                 if v and v.startswith('Kontrol başarılı') and self.savekey.isChecked():self.key.clear();self.secret.clear()
                 self.keystatus.setText('Şifreli kayıt bulundu' if C.vault.exists() else 'Kayıt bulunamadı');self.again();self.guard()
+            elif kind=='tradeerror':
+                self.lastfailure='Bakiye yetersiz. Alım tutarını düşürün.' if self.cfg.get('hide') and 'Bakiye yetersiz' in v else v
+                self.notice.setText(self.lastfailure);self.foot.setText(self.lastfailure)
             elif kind=='trade':
                 if 'gönderildi' in v:self.nextopen=0
                 msg='Hesap doğrulandı. Sinyal bekleniyor.' if self.cfg.get('hide') and 'USDT serbest' in v else v
@@ -722,7 +728,7 @@ class Terminal(QWidget):
 class TradeBus:
     def __init__(self,b):self.b=b
     def put(self,data):
-        if data[0]!='done':self.b.put(('trade',data[1],0))
+        if data[0]!='done':self.b.put(('tradeerror' if data[0]=='error' else 'trade',data[1],0))
 def friendly(e):
     if type(e)==ValueError and str(e).startswith(('Binance hata','Spot işlem','API ','Secret Key','İki alan','Çıkış','Önceki','Emir ')):return str(e)
     return 'Kontrol başarısız. Anahtar ve Binance emirlerini doğrulayın.'

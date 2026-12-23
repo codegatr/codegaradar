@@ -129,7 +129,7 @@ def signed(keys,path,method='GET',**kw):
         return data
     finally:conn.close()
 
-def check(keys):
+def check(keys,amount=None):
     rights=signed(keys,'permissions')
     if rights.get('enableWithdrawals') is not False or rights.get('enableAlphaWithdrawals'):
         raise ValueError('API • Çekim izninin kapalı olduğu doğrulanamadı')
@@ -139,7 +139,11 @@ def check(keys):
     a=signed(keys,'account')
     free=next((D(b['free']) for b in a['balances'] if b['asset']=='USDT'),D(0))
     if not a['canTrade']:raise ValueError('Spot işlem izni hesap düzeyinde kapalı.')
-    if free<D('7.51'):raise ValueError(f'API • Bağlandı. Serbest {free:.4f} USDT, gereken 7,51 USDT.')
+    if amount is not None:
+        if D(amount) not in (D('6'),D('6.50'),D('7'),D('7.49')):raise ValueError('API • Geçersiz alım tutarı')
+        required=D(amount)+D('0.02')
+        if free<required:
+            raise ValueError(f'API • Bakiye yetersiz. Serbest {free:.4f} USDT, gereken {required:.2f} USDT. Alım tutarını düşürün.')
     return free
 
 def make_order(row,amount='7.49'):
@@ -167,7 +171,7 @@ def execute(keys,row,event,amount='7.49'):
     if not order:return
     s=order['symbol']
     if signed(keys,'openOrders',symbol=s):return
-    check(keys)
+    check(keys,amount)
     if event.is_set() or not 0<=time.time()-row[-1][-1][6]/1000<900:return
     with lock.open('x',encoding='utf8') as f:f.write(json.dumps(order))
     log('Gönderim '+json.dumps(order))
@@ -195,7 +199,7 @@ def status(keys,active):
 def trade(keys,event,out,max_orders=2,amount='7.49'):
     try:
         if max_orders not in (1,2) or lock.exists():raise ValueError('Önceki emri kontrol edin')
-        free=check(keys)
+        free=check(keys,amount)
         out.put(('trade',f'ETKİN   •   {free:.2f} USDT serbest   •   Sinyal bekleniyor'))
         count=0
         last=None
