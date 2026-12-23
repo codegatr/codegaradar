@@ -56,9 +56,12 @@ class Mark(QWidget):
     def __init__(self):super().__init__();self.setFixedSize(44,44)
     def paintEvent(self,_):
         p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen);p.setBrush(QColor(A))
-        p.drawPolygon(QPolygonF([QPointF(a,b) for a,b in [(1,39),(20,4),(25,4),(43,39),(33,39),(22,17),(11,39)]]))
-        p.setBrush(QColor(B));p.drawEllipse(QPointF(22,34),4.6,4.6)
+        p.setPen(QPen(QColor(A),4,Qt.SolidLine,Qt.RoundCap))
+        p.drawArc(QRectF(4,4,36,36),38*16,284*16)
+        p.setPen(QPen(QColor(B),2,Qt.SolidLine,Qt.RoundCap))
+        p.drawArc(QRectF(11,11,22,22),38*16,284*16)
+        p.drawLine(QPointF(22,22),QPointF(40,14))
+        p.setPen(Qt.NoPen);p.setBrush(QColor(A));p.drawEllipse(QPointF(22,22),4,4)
 class Orbit(QWidget):
     def __init__(self):
         super().__init__();self.data=[];self.setMinimumHeight(120);self.setMaximumHeight(190);self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
@@ -164,7 +167,7 @@ def progress(a):
 
 class Terminal(QWidget):
     def __init__(self):
-        super().__init__();self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground);self.setWindowTitle('AksoyRadar '+updater.CURRENT+'');self.resize(1550,890);self.setMinimumSize(1120,680)
+        super().__init__();self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground);self.setWindowTitle(updater.BRAND+' '+updater.CURRENT);self.resize(1550,890);self.setMinimumSize(1120,680)
         self.feed=C.Pulse();self.bus=queue.Queue();self.busy=set();self.mov=[];self.strategy=[];self.tick={};self.slow=0;self.tf='15m'
         self.settings=C.folder/'ekran.json'
         try:self.cfg=json.loads(self.settings.read_text(encoding='utf8'))
@@ -183,7 +186,7 @@ class Terminal(QWidget):
         self.scanstamp='Taranıyor';self.orderhint='';self.initialorders=True
         self.top=box(self,m=14,gap=10)
         head=box(None,True,10);self.top.addLayout(head);head.addWidget(Mark())
-        head.addWidget(label('AKSOY',23,T,True));head.addWidget(label('RADAR',23,A,True));head.addWidget(label('  '+updater.CURRENT+'    /    BINANCE SPOT',12,SUB,True));head.addStretch()
+        head.addWidget(label('CODEGA',20,T,True));head.addWidget(label('RADAR - BOT',20,A,True));head.addWidget(label('  '+updater.CURRENT+'    /    BINANCE SPOT',12,SUB,True));head.addStretch()
         self.net=label('●  Başlatılıyor',12,G,True);self.clock=label('',13,SUB,True)
         head.addWidget(self.net);head.addWidget(self.clock)
         head.addWidget(btn('Yenile',self.refresh))
@@ -518,7 +521,7 @@ class Terminal(QWidget):
             self.updateinfo.setText('GitHub sürümü denetleniyor…')
             self.launch('update',lambda:updater.check(Path(sys.executable).parent))
     def titleinfo(self):
-        self.setWindowTitle('AksoyRadar '+updater.CURRENT+'   /   Binance Spot Radar'+self.orderhint+'    •    '+self.scanstamp)
+        self.setWindowTitle(updater.BRAND+' '+updater.CURRENT+'   /   Binance Spot Radar'+self.orderhint+'    •    '+self.scanstamp)
     def step(self):
         now=time.monotonic()
         while not self.bus.empty():
@@ -620,14 +623,14 @@ def resume(keys,bus,stop):
             bus.put(('trade',sym+' • '+state+' • Oturum sona erdi.',0));return
 
 if __name__=='__main__':
-    app=QApplication(sys.argv);app.setStyle('Fusion');app.setFont(fnt(13));app.setStyleSheet(QSS)
+    app=QApplication(sys.argv);app.setApplicationName(updater.BRAND);app.setStyle('Fusion');app.setFont(fnt(13));app.setStyleSheet(QSS)
     mutex=QLockFile(str(C.folder/('test.lock' if '--test' in sys.argv else 'terminal.lock')))
     handoff=len(sys.argv)==3 and sys.argv[1]=='--handoff' and re.fullmatch('ready-[0-9a-f]{32}',sys.argv[2])
     if handoff:
         (C.folder/sys.argv[2]).touch()
     if not mutex.tryLock(75000 if handoff else 100):
         if handoff:sys.exit(1)
-        QMessageBox.information(None,'AksoyRadar','Bir terminal zaten açık. Görev çubuğundan mevcut pencereye geçin.');sys.exit()
+        QMessageBox.information(None,updater.BRAND,'Bir terminal zaten açık. Görev çubuğundan mevcut pencereye geçin.');sys.exit()
     ico=QPixmap(48,48);ico.fill(QColor(BG));mark=Mark();mark.render(ico);app.setWindowIcon(QIcon(ico))
     win=Terminal()
     if '--test' in sys.argv:

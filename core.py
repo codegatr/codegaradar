@@ -266,7 +266,7 @@ def legacy():
         return any(b'"AksoyRadar'+v+b'.exe"' in raw for v in [b'',b'-1.1',b'-1.2',b'-1.3',b'-1.4',b'-1.5'])
     except Exception:return True
 
-"""AksoyRadar • salt okunur Spot hareket ekranı."""
+"""CODEGA RADAR - BOT • salt okunur Spot hareket ekranı."""
 import json, os, queue, subprocess, threading, time, urllib.parse
 from collections import deque
 

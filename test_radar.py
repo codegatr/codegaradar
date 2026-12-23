@@ -15,7 +15,7 @@ class Tests(unittest.TestCase):
         self.assertIsNone(progress(dict(origQty='0',executedQty='3'))[0])
 
     def test_update(self):
-        name='AksoyRadar-2.10.0.exe'
+        name='CODEGA-RADAR-BOT-2.10.0.exe'
         key=Ed25519PrivateKey.generate()
         data=b'test'
         sig=key.sign(u.payload(name,data))

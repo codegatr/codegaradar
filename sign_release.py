@@ -21,5 +21,5 @@ if __name__ == '__main__':
         if public != PUBLIC:
             raise SystemExit('Signing key mismatch')
         exe = Path(sys.argv[1])
-        version(exe.name.removeprefix('AksoyRadar-').removesuffix('.exe'))
+        version(exe.name.removeprefix('CODEGA-RADAR-BOT-').removeprefix('AksoyRadar-').removesuffix('.exe'))
         exe.with_suffix('.exe.sig').write_bytes(key.sign(payload(exe.name,exe.read_bytes())))

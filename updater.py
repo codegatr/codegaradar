@@ -12,7 +12,8 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-CURRENT = '2.1.0'
+BRAND = 'CODEGA RADAR - BOT'
+CURRENT = '2.1.1'
 REPO = 'codegatr/codegaradar'
 PUBLIC = '0329d929834de49dc253bdaa7ee505e5d50e2bbb7b3ebd24f501bb8d4e6804ec'
 
@@ -32,7 +33,7 @@ def verify(name, data, sig):
 
 
 def fetch(url, limit):
-    req = urllib.request.Request(url, headers={'User-Agent':'AksoyRadar/'+CURRENT})
+    req = urllib.request.Request(url, headers={'User-Agent':'CodegaRadarBot/'+CURRENT})
     with urllib.request.urlopen(req, timeout=25) as r:
         data = r.read(limit+1)
     if len(data)>limit:
@@ -52,7 +53,7 @@ def check(directory, current=CURRENT):
     tag = info['tag_name']
     if not tag.startswith('v') or version(tag[1:]) <= version(current):
         return None
-    name = 'AksoyRadar-'+tag[1:]+'.exe'
+    name = 'CODEGA-RADAR-BOT-'+tag[1:]+'.exe'
     url = 'https://github.com/'+REPO+'/releases/download/'+tag+'/'+name
     sig = fetch(url+'.sig',64)
     data = fetch(url,150*1024*1024)
