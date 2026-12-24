@@ -1,4 +1,4 @@
-import insights,continuity
+import insights,continuity,lab
 from PySide6.QtWidgets import QSystemTrayIcon,QMenu,QGridLayout
 import pnl,csv
 from PySide6.QtWidgets import QFileDialog
@@ -520,6 +520,61 @@ class FillAlerts:
         self.pending.append(dict(demo=True,side='BUY',symbol='BTCUSDT',executedQty='0.001',cummulativeQuoteQty='50'))
         if self.popup is None:self.advance()
 
+class Comparison(QWidget):
+    def __init__(self,owner):
+        super().__init__(owner,Qt.Window)
+        self.owner=owner
+        self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground)
+        self.setWindowTitle(updater.BRAND+'   /   Strateji laboratuvarı')
+        self.resize(1150,690);self.setMinimumSize(1010,580)
+        root=box(self,gap=12,m=18)
+        self.mode=combo(['Canlı deneme','Geçmiş mumlar'],'Canlı deneme')
+        self.mode.setMinimumWidth(165)
+        row(root,Mark(),label('Strateji laboratuvarı',22,T,True),None,label('SANAL   /   EMİR GÖNDERMEZ',12,A,True),self.mode)
+        self.range=label('',13,SUB)
+        root.addWidget(self.range)
+        self.stats=table(['Strateji','Pozisyon','Kapanan','Başarı','Net K/Z','Açık ≈','Toplam ≈','En kötü','Düşüş','Ücret','Kayma'])
+        self.stats.setFixedHeight(140)
+        self.stats.setFont(fnt(12))
+        root.addWidget(self.stats)
+        notes=card(root,pad=11)
+        notes.addWidget(label('Radar sinyali   /   Güçlü hacim ≥ 2,5×   /   Dengeli RSI 52–62     •     Her stratejide aynı anda tek pozisyon',13,T,True))
+        notes.addWidget(label('30 USDT başlangıç   •   7 USDT / işlem   •   Hedef +%4   •   Stop −%2   •   Her yönde varsayılan komisyon %0,10 ve kayma %0,05',12,SUB))
+        self.note=label('',12,G);self.note.setWordWrap(True);notes.addWidget(self.note)
+        row(root,label('Sanal işlem günlüğü',16,T,True),None,label('TSİ   /   USDT   •   Son 250 hareket',12,SUB))
+        self.log=table(['Tarih ve saat','Strateji','Hareket','Parite','Fiyat','RSI','Hacim ×','Net K/Z'])
+        self.log.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents)
+        root.addWidget(self.log,1)
+        self.foot=label('Net K/Z kapanan işlemlerdir. Düşüş, ölçülen toplam değerin zirvesinden en büyük gerilemedir. Ücret ve kayma sonuca dahildir.',12,SUB)
+        root.addWidget(self.foot)
+        self.mode.currentIndexChanged.connect(self.render)
+        self.clock=QTimer(self);self.clock.timeout.connect(self.render);self.clock.start(3000)
+
+    def render(self):
+        if not self.isVisible():return
+        hist=self.mode.currentIndex()==1
+        book=self.owner.replay if hist else self.owner.lab
+        info='Veri bekleniyor…'
+        if book and book.started:
+            info=pnl.stamp(book.started)+'    →    '+pnl.stamp(book.last)+'    •    '+(str(book.count)+' parite' if hist else str(self.owner.labcount)+' çift son taramada')
+        if not hist and book and book.last and time.time()*1000-book.last>90000:info+='   •   Güncel fiyat bekleniyor'
+        self.range.setText(info)
+        self.note.setText((book.error if book else '') or (
+            'Bugünkü pariteler, geçmiş 15 dk mumları. Sinyalden sonraki açılış, %0,10 varsayımsal makas. Hedef ve stop aynı mumdaysa stop önce sayılır. Seçim yanlılığı vardır.' if hist else
+            'Sinyalden sonraki alış ve satış fiyatları örneklenir. Aradaki hareketler kaçabilir. Borsa emir kuralları ve oturum kilitleri modellenmez.'))
+        def money(x):return (f'{x:+.4f}',color(x))
+        lines=[]
+        if book and book.started:
+            stale=not hist and time.time()*1000-book.last>90000
+            for name,a in zip(lab.NAMES,book.accounts):
+                n=a['closed'];p=a['pos']
+                unknown=p and (a['missing'] or stale)
+                lines.append([name,p['symbol'] if p else '—',str(n),f"%{100*a['wins']/n:.1f}" if n else '—',
+                    money(a['net']),'—' if unknown else money(a['mark']),'—' if unknown else money(a['net']+a['mark']),
+                    money(a['worst']) if n else '—',f"%{a['dd']:.2f}",f"{a['fees']:.4f}",f"{a['slip']:.4f}"])
+        fill(self.stats,lines)
+        fill(self.log,[[pnl.stamp(ts)[0:5]+' '+pnl.stamp(ts)[-8:],name,(kind,R if kind=='Stop' else A if kind=='Hedef' else B),symbol,fmt(price),f'{rsi:.1f}',f'{vol:.2f}',money(net) if net is not None else '—'] for ts,name,kind,symbol,price,rsi,vol,net in (book.events if book else [])])
+
 class Terminal(QWidget):
     def __init__(self):
         super().__init__();self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground);self.setWindowTitle(updater.BRAND+' '+updater.CURRENT);self.resize(1550,890);self.setMinimumSize(1120,680)
@@ -529,6 +584,8 @@ class Terminal(QWidget):
         except Exception:self.cfg={}
         self.old=C.legacy();self.trading=False;self.recovering=False;self.stop=threading.Event();self.workid=0;self.selected='BTCUSDT'
         self.order={};self.selwatch=set(self.cfg.get('stars',[]));self.testmode='--test' in sys.argv
+        self.lab=lab.Lab(None if self.testmode else C.folder/'sanal-v3.json')
+        self.labwin=None;self.replay=None;self.labcount=0
         self.lastsignal=set();self.orderread()
         if not self.testmode:
             try:
@@ -613,7 +670,7 @@ class Terminal(QWidget):
         self.mode=combo(['Strateji','Sadece sinyaller','Emir günlüğü','Sanal test','Hızlı hareketler'])
         self.mode.currentIndexChanged.connect(self.paintstrategy)
         self.scnt=label('—',12,SUB)
-        row(st,label('Tarama',17,T,True),self.scnt,None,self.mode)
+        row(st,label('Tarama',17,T,True),self.scnt,None,btn('Karşılaştır',self.compare,'main'),self.mode)
         self.candidates=table(['Parite','Durum','1 sa %','RSI','Hacim ×','Fark %'])
         self.candidates.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents)
         self.candidates.cellClicked.connect(self.candidate);st.addWidget(self.candidates,1)
@@ -693,6 +750,7 @@ class Terminal(QWidget):
         settings.addWidget(label('Strateji kuralları',15,T,True))
         hint=label('15 dk kapanış > EMA 9 > EMA 21\nRSI 50–70  •  Hacim ≥ 1,5 kat\nSaatlik artış %0–3  •  Giriş makası ≤ %0,15\n\nGörüntü ayarları gerçek emir kurallarını değiştirmez. Hızlanan uygun USDT pariteleri de stratejiye girer. Hız tek başına alım sinyali değildir.',12,SUB)
         hint.setWordWrap(True);settings.addWidget(hint)
+        settings.addWidget(btn('Strateji laboratuvarı',self.compare))
         settings.addWidget(btn('Geçmiş test raporu',lambda:self.file('Strateji.html')))
         settings.addWidget(btn('Gece karşılaştırması',lambda:self.file('Gece-karsilastirma.txt')))
         settings.addWidget(btn('Kullanım kılavuzu',lambda:self.file('Kilavuz.txt')))
@@ -717,6 +775,10 @@ class Terminal(QWidget):
         self.first=True;self.tab(3 if self.testmode else 0);self.budget();self.preferences();self.choose(self.selected);self.guard()
         self.layout_mode()
         self.timer=QTimer(self);self.timer.timeout.connect(self.step);self.timer.start(300)
+
+    def compare(self):
+        if self.labwin is None:self.labwin=Comparison(self)
+        self.labwin.showNormal();self.labwin.raise_();self.labwin.activateWindow();self.labwin.render()
 
     def set_startup(self,on):
         try:
@@ -1137,7 +1199,10 @@ class Terminal(QWidget):
         while not self.bus.empty():
             kind,v,err=self.bus.get();self.busy.discard(kind);stamp=time.strftime('%H:%M:%S')
             if err==300:self.slow=now+300
-            if kind=='summary':
+            if kind=='replay':
+                self.replay=v
+                if not v:self.lab.error='Geçmiş mumlar hesaplanamadı.'
+            elif kind=='summary':
                 self.nextsummary=now+90
                 self.prices=None;self.quoted=self.nextquote=0
                 if v and v[0]==getattr(self,'accountrev',0):
@@ -1165,6 +1230,9 @@ class Terminal(QWidget):
                     self.details.sample=data;self.details.render_data()
             elif kind=='market':
                 self.nextmarket=now+(err or int(self.interval.currentText()))
+                if v:
+                    try:self.lab.pulse(self.feed.lab_quotes,int(time.time()*1000))
+                    except Exception:self.lab.error='Sanal fiyatlar işlenemedi.'
                 self.mov=v or [];self.tick={x[0]:x for x in self.mov};self.orbit.data=self.mov;self.orbit.update()
                 self.mstat.setText(('Son ölçüm  '+stamp+'    •    İşlem hızı tahmini') if v else 'Veri kesildi • Yeniden denenecek')
                 self.net.setText('●  PİYASA CANLI' if v else '●  VERİ YOK');self.net.setStyleSheet('color:'+(A if v else R))
@@ -1180,6 +1248,11 @@ class Terminal(QWidget):
             elif kind=='strategy':
                 self.nextstrategy=now+(err or int(self.cadence.currentText()))
                 self.strategy=v[1] if v else [];new={x[0] for x in self.strategy if x[5]=='İzle'}
+                self.labcount=len(self.strategy)
+                try:
+                    self.lab.scan(C.ranked_signals(self.strategy),int(time.time()*1000))
+                    if v:self.launch('replay',lambda rows=self.strategy:lab.replay(rows,C.analyse))
+                except Exception:self.lab.error='Sanal tarama işlenemedi.'
                 if v and not self.first and new-self.lastsignal and self.cfg.get('beep'):QApplication.beep()
                 if v:self.lastsignal=new;self.first=False
                 self.details.pool={x[0] for x in self.strategy} if v else None
@@ -1297,6 +1370,7 @@ class Terminal(QWidget):
         if self.installed and not self.retiring:
             self.draw_session()
             continuity.save(C.folder,self.started,int(time.time()*1000),self.snapshot)
+        self.lab.save()
         if self.tray:self.tray.hide()
         self.alerts.clear();self.stop.set();e.accept()
 

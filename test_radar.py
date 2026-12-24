@@ -7,6 +7,61 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import updater as u
 from terminal import progress
 
+class PaperTests(unittest.TestCase):
+    def sample(self,rsi=60,vol=2):
+        return ('ABCUSDT',100,0,1,.1,'İzle',1,rsi,vol,0,0,0,[[0,0,0,0,100,0,1000]])
+
+    def test_wait_for_next_snapshot(self):
+        import lab
+        l=lab.Lab()
+        l.scan([self.sample()],1100)
+        for ts,bid,ask in [(1100,100,100),(1150,90,100),(1170,101,100)]:
+            l.pulse({'ABCUSDT':(ts,bid,ask)},ts+1)
+            self.assertFalse(l.events)
+        l.pulse({'ABCUSDT':(1200,99.9,100)},1201)
+        self.assertEqual([bool(a['pos']) for a in l.accounts],[True,False,True])
+        self.assertLess(l.accounts[0]['mark'],0)
+        l.pulse({'ABCUSDT':(1350,105,105.1)},1351)
+        a=l.accounts[0]
+        self.assertAlmostEqual(a['net'],7*1.04*.9995*.999-7*1.001)
+        self.assertEqual(a['wins'],1)
+        l.pulse({'ABCUSDT':(1500,100,100)},1501)
+        self.assertIsNone(a['pos'])
+
+    def test_save_and_gap(self):
+        import lab
+        with TemporaryDirectory() as tmp:
+            p=Path(tmp)/'lab.json'
+            l=lab.Lab(p)
+            l.scan([self.sample(66,3)],1050)
+            l.pulse({'ABCUSDT':(1150,100,100)},1151)
+            l=lab.Lab(p)
+            self.assertEqual([bool(a['pos']) for a in l.accounts],[True,True,False])
+            l.pulse({'ABCUSDT':(1250,90,91)},1251)
+            a=l.accounts[0]
+            self.assertLess(a['net'],-.7)
+            self.assertAlmostEqual(a['dd'],-a['net']*100/30)
+            self.assertEqual(lab.Lab(p).events,l.events)
+
+    def test_no_lookahead_and_both_levels(self):
+        import lab
+        bars=[[i*lab.STEP,100,110,90,100,0,(i+1)*lab.STEP-1] for i in range(51)]
+        def analyse(past):
+            self.assertEqual(len(past),50)
+            self.assertLess(past[-1][6],bars[50][0])
+            return 'İzle',1,55,3
+        l=lab.replay([('ABCUSDT',bars)],analyse)
+        for a in l.accounts:
+            self.assertEqual(a['closed'],1)
+            self.assertLess(a['net'],-.14)
+        self.assertEqual(l.events[0][2],'Stop')
+
+    def test_no_exchange_access(self):
+        import lab,ast
+        tree=ast.parse(Path(lab.__file__).read_text('utf8'))
+        imports=[alias.name for node in ast.walk(tree) if isinstance(node,(ast.Import,ast.ImportFrom)) for alias in node.names]
+        self.assertEqual(imports,['json'])
+
 class Tests(unittest.TestCase):
     def test_session_period_and_fee(self):
         import pnl as p

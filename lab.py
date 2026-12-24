@@ -1,0 +1,160 @@
+"""Isolated paper portfolios. Inputs are public snapshots, never API keys."""
+import json
+
+NAMES=('Radar','Güçlü hacim','Dengeli RSI')
+FEE=.001
+SLIP=.0005
+STAKE=7.
+START=30.
+STEP=900000
+
+def blank():
+    return dict(net=0.,peak=START,dd=0.,fees=0.,slip=0.,closed=0,wins=0,pos=None,
+                last_bar=0,mark=0.,worst=0.,missing=False)
+
+def signal(row):
+    symbol,price,_,_,spread,label,move,rsi,vol=row[:9]
+    bar=row[-1][-1]
+    if label!='İzle' or not 0<=spread<=.15:return
+    return dict(symbol=symbol,close=float(bar[4]),bar=int(bar[6]),rsi=rsi,volume=vol,ref=price)
+
+def accepts(i,s):
+    return i==0 or (i==1 and s['volume']>=2.5) or (i==2 and 52<=s['rsi']<=62)
+
+def equity(a,mark):
+    a['mark']=mark
+    value=START+a['net']+mark
+    a['peak']=max(value,a['peak'])
+    a['dd']=max(a['dd'],100*(1-value/a['peak']))
+
+class Lab:
+    def __init__(self,path=None):
+        self.path=path
+        self.count=0
+        self.accounts=[blank() for _ in NAMES]
+        self.events=[]
+        self.started=self.last=0
+        self.pending=[]
+        self.error=''
+        self.saved=0
+        if path and path.exists():
+            try:
+                data=json.loads(path.read_text('utf8'))
+                if len(data['accounts'])!=len(NAMES) or not all(blank().keys()<=a.keys() for a in data['accounts']):raise ValueError()
+                self.accounts=data['accounts']
+                self.events=data['events']
+                self.started=data['started']
+                self.last=data['last']
+            except Exception:
+                self.error='Sanal kayıt okunamadı. Dosya korunuyor.'
+                self.path=None
+
+    def save(self):
+        if not self.path:return
+        try:
+            tmp=self.path.with_suffix('.tmp')
+            tmp.write_text(json.dumps(dict(accounts=self.accounts,events=self.events,
+                started=self.started,last=self.last),allow_nan=False),'utf8')
+            tmp.replace(self.path)
+            self.saved=self.last
+            self.error=''
+        except (OSError,ValueError):self.error='Sanal kayıt kaydedilemedi.'
+
+    def scan(self,rows,now):
+        self.pending=[]
+        self.pending=[s for row in rows if (s:=signal(row)) and 0<now-s['bar']<=STEP]
+        self.scanned=now
+
+    def event(self,i,ts,action,s,price,net=None):
+        self.events.insert(0,[ts,NAMES[i],action,s['symbol'],price,s['rsi'],s['volume'],net])
+        del self.events[250:]
+
+    def enter(self,i,a,s,ask,ts):
+        if a['pos'] or s['bar']<=a['last_bar'] or START+a['net']<STAKE*(1+FEE):return False
+        if not accepts(i,s) or abs(ask/s['close']-1)>.01 or abs(ask/s['ref']-1)>.003:return False
+        paid=ask*(1+SLIP)
+        units=STAKE/paid
+        a['pos']=dict(s,entry=paid,units=units,ts=ts)
+        a['fees']+=STAKE*FEE
+        a['slip']+=(paid-ask)*units
+        a['last_bar']=s['bar']
+        self.event(i,ts,'Alım',s,paid)
+        return True
+
+    def mark(self,i,a,ts,bid,low,high):
+        p=a['pos']
+        target,stop=p['entry']*1.04,p['entry']*.98
+        reason='Stop' if low<=stop else 'Hedef' if high>=target else None
+        # If a candle crosses both thresholds, assume the stop filled first.
+        raw=min(stop,bid) if reason=='Stop' else target if reason else bid
+        price=raw*(1-SLIP)
+        proceeds=p['units']*price
+        net=proceeds*(1-FEE)-STAKE*(1+FEE)
+        if reason:
+            a['fees']+=proceeds*FEE
+            a['slip']+=(raw-price)*p['units']
+            a['net']+=net
+            a['wins']+=int(net>0)
+            a['closed']+=1
+            a['worst']=min(a['worst'],net)
+            a['pos']=None
+            self.event(i,ts,reason,p,price,net)
+        equity(a,0 if reason else net)
+
+    def pulse(self,quotes,now):
+        if not quotes or now<=self.last:return
+        if not self.started:self.started=now
+        self.last=now
+        changed=False
+        for i,a in enumerate(self.accounts):
+            p=a['pos']
+            if p:
+                q=quotes.get(p['symbol'])
+                a['missing']=not q or q[0]<=p['ts'] or not 0<=now-q[0]<=60000 or not 0<q[1]<=q[2]
+                if not a['missing']:
+                    self.mark(i,a,q[0],q[1],q[1],q[1])
+                    changed|=not a['pos']
+                continue
+            for s in self.pending:
+                q=quotes.get(s['symbol'])
+                if not q or not self.scanned<q[0]<=now or now-self.scanned>90000 or now-s['bar']>STEP:continue
+                ts,bid,ask=q
+                if now-ts>60000 or not 0<bid<=ask<=bid*1.0015:continue
+                if self.enter(i,a,s,ask,ts):
+                    self.mark(i,a,ts,bid,bid,bid)
+                    changed=True
+                    break
+        if changed or now-self.saved>=60000:self.save()
+
+def replay(rows,analyse):
+    # Current universe, historical candles only. No current RSI or price is reused.
+    lab=Lab()
+    bars={r[0]:r[-1] for r in rows if len(r[-1])>=51}
+    if not bars:return lab
+    end=max(b[-1][6] for b in bars.values())
+    bars={s:b for s,b in bars.items() if b[-1][6]==end and all(y[6]-x[6]==STEP for x,y in zip(b,b[1:]))}
+    if not bars:return lab
+    lab.count=len(bars)
+    n=min(map(len,bars.values()))
+    bars={s:b[-n:] for s,b in bars.items()}
+    lab.started=next(iter(bars.values()))[50][0]
+    lab.last=end
+    for j in range(50,n):
+        picks=[]
+        for symbol,b in bars.items():
+            try:label,move,rsi,vol,*_=analyse(b[:j])
+            except (ZeroDivisionError,ValueError):continue
+            if label=='İzle':
+                prev=b[j-1]
+                picks.append(dict(symbol=symbol,close=float(prev[4]),bar=prev[6],rsi=rsi,volume=vol,ref=float(prev[4])))
+        picks.sort(key=lambda s:(-s['volume'],s['symbol']))
+        for i,a in enumerate(lab.accounts):
+            if not a['pos']:
+                for s in picks:
+                    bar=bars[s['symbol']][j]
+                    if lab.enter(i,a,s,float(bar[1])*1.0005,bar[0]):break
+            if a['pos']:
+                bar=bars[a['pos']['symbol']][j]
+                op,hi,lo,close=[float(x)*.9995 for x in bar[1:5]]
+                lab.mark(i,a,bar[6],op if lo<=a['pos']['entry']*.98 else close,lo,hi)
+    return lab

@@ -379,6 +379,7 @@ class Pulse:
         self.snap=deque(maxlen=7)
         self.pairs={}
         self.updated=0
+        self.lab_quotes={}
     def fetch(self):
         if time.time()-self.updated>900:
             data=public('exchangeInfo',permissions='SPOT',symbolStatus='TRADING',showPermissionSets='false')
@@ -393,6 +394,7 @@ class Pulse:
         return rows
     def measure(self,ticks,now):
         fresh={}
+        quotes={}
         rows=[]
         for x in ticks:
             s=x['symbol']
@@ -405,6 +407,7 @@ class Pulse:
             fresh[s]=(t,n,p)
             ask,bid=float(x['askPrice']),float(x['bidPrice'])
             spread=100*(ask/bid-1) if ask>=bid>0 else None
+            if spread is not None:quotes[s]=(int(x['closeTime']),bid,ask)
             history=[h[s] for h in self.snap if s in h and 10<=t-h[s][0]<=85 and h[s][1]<=n]
             rate=ratio=change=seconds=None
             flag='Ölçülüyor'
@@ -420,6 +423,7 @@ class Pulse:
                     flag='Yukarı' if change>=0.3 else 'Aşağı' if change<=-0.3 else 'Yoğun'
             rows.append((s,self.pairs[s],flag,p,change,rate,ratio,spread,seconds,int(x['count'])))
         if not rows:raise ValueError()
+        self.lab_quotes=quotes
         self.snap.append(fresh)
         return rows
 
