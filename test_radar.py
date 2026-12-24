@@ -8,6 +8,49 @@ import updater as u
 from terminal import progress
 
 class Tests(unittest.TestCase):
+    def test_session_period_and_fee(self):
+        import pnl as p
+        buy=dict(id=1,time=10,isBuyer=True,qty='2',price='2',quoteQty='4',commission='0.02',commissionAsset='USDT')
+        sell=dict(buy,id=2,time=20,isBuyer=False,qty='1',price='3',quoteQty='3')
+        now=p.DAY+30
+        item=p.calculate('ABCUSDT',[buy,sell],now,p.D(3),True,15)
+        self.assertEqual(item['net'],p.D('0.97'))
+        self.assertEqual(p.calculate('ABCUSDT',[buy,sell],now,p.D(3),True)['net'],0)
+        exits=[dict(side='SELL',origQty='1',executedQty='0')]*2
+        self.assertTrue(p.match_exit(item,exits,p.D(1)))
+        data=(now,[item],[])
+        self.assertEqual(p.totals(data,{'ABCUSDT':p.D('1.5')}),(p.D('0.97'),p.D('-0.51'),p.D('0.46')))
+        self.assertIsNone(p.totals(data,{}))
+        self.assertIsNone(p.totals((now,[item],['missing'])))
+        self.assertEqual(p.totals((now,[],[])),(0,0,0))
+
+    def test_session_lifetime(self):
+        import continuity as c,json
+        with TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            plan=folder/'missing'
+            self.assertEqual(c.begin(folder,plan,10),10)
+            self.assertEqual(c.begin(folder,plan,20),10)
+            c.save(folder,10,22,(1,2,3))
+            self.assertEqual(json.loads((folder/'oturumlar.jsonl').read_text())['end'],22)
+            self.assertEqual(c.begin(folder,plan,30),30)
+
+    def test_session_header(self):
+        import terminal as t,sys
+        app=t.QApplication.instance() or t.QApplication([])
+        with TemporaryDirectory() as tmp,patch.object(t.C,'folder',Path(tmp)),patch.object(t.C,'lock',Path(tmp)/'plan'),patch.object(t.C,'legacy',return_value=False),patch.object(sys,'argv',['app','--test']):
+            w=t.Terminal();w.timer.stop()
+            w.period=(w.started,[dict(active=False,net=t.C.D('1.2'))],[])
+            w.cfg['hide']=False;w.draw_session()
+            self.assertEqual(w.amounts[-1].text(),'+1.2000')
+            w.cfg['hide']=True;w.draw_session()
+            self.assertEqual(w.amounts[-1].text(),'••••')
+            w.period=(w.started-125000,[],[]);w.draw_session()
+            self.assertIsNone(w.snapshot)
+            w.installed=True;w.close()
+            self.assertTrue(w.isMinimized())
+            w.installed=False;w.close()
+
     def test_alert_queue(self):
         import terminal as t, queue
         app=t.QApplication.instance() or t.QApplication([])

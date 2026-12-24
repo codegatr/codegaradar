@@ -2,6 +2,14 @@
 
 Windows için Binance Spot terminali. Piyasa taraması ve mum grafikleri anahtarsız çalışır. Gerçek emir gönderebilir. Kâr garantisi yoktur. İşlem tutarının tamamı kaybedilebilir.
 
+## Oturum ve arka planda çalışma
+
+Üstteki Oturum K/Z alanı, bot açıldığından beri yerel bot emirlerinden gerçekleşen sonucu ve takip edilen açık miktarın maliyete göre tahmini sonucunu USDT olarak gösterir. Devralınan pozisyonda ilk geçişte başlangıç için yerel emir kaydının oluşturulma zamanı kullanılır. Fiyat yaklaşık beş saniyede bir yenilenir. Gelecekteki satış ücretleri bilinmez. Eksik veride toplam gösterilmez. 24 saatlik rapor ayrı bir kayan penceredir.
+
+Pencereyi kapatmak uygulamayı küçültür. Ayarlar veya sistem tepsisi menüsündeki **Botu tamamen kapat** oturumu bitirir. Son doğrulanmış özetler yerel oturumlar.jsonl dosyasına kaydedilir. Güncelleme ve beklenmedik kesinti sonrasında açık oturum korunur.
+
+Ayarlar bölümündeki **Windows ile başlat ve çökme sonrası aç** seçeneği Windows kullanıcı oturumu açıldığında programı küçültülmüş olarak başlatır. Yardımcı süreç, 20 saniyeden uzun çalışmış uygulamanın hata koduyla kapanması durumunda yeniden başlatmayı dener. Bilgisayar uyurken veya çevrimdışıyken canlı takip yapılamaz. Yeniden başlatma yeni alım yetkisi vermez.
+
 ## İşlem bildirimleri ve bakiye
 
 Ayarlar bölümünde **Alım ve satış bildirimleri** varsayılan olarak açıktır. **Örnek bildirim göster** ile emir göndermeden deneyebilirsiniz. Bot çalışırken takip ettiği emirlerin tamamı gerçekleştiğinde sağ altta sekiz saniyelik bir bildirim gösterir. Saat, borsadaki son emir güncellemesinin yerel saatidir. Devralınan bir alım ilk kez doğrulandığında da görüntülenebilir. Son 256 bildirim için tekrar kontrolü yapılır. Tutarları gizleme seçeneği bildirimler için de geçerlidir.
@@ -10,7 +18,7 @@ Ayarlar bölümünde **Alım ve satış bildirimleri** varsayılan olarak açık
 
 ## Kullanım
 
-[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-2.7.1.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
+[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-2.8.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
 
 - **Emirler → Tüm açık emirler** tüm Spot paritelerindeki emirleri gösterir. Açık emirler her sekmede 15 saniyede bir sorgulanır. Sayaca tıklayarak listeyi açabilirsiniz. Parite geçmişi açıkken 30 saniyede bir yenilenir. Başlıktaki emir sayısının yanında sorgu saati vardır.
 - **Seçili parite geçmişi** grafikteki paritenin son 50 emrini listeler. Dolan, kalan, yüzde, durum ve tetik fiyatını kontrol edin. İptal edilmiş emrin dolmayan kısmı açık emir değildir. Aynı gruptaki bağlı satışlar tek pozisyona ait olabilir.
@@ -35,7 +43,7 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-2.7.1.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-2.8.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
  
 ## Hızlı hareketler
 

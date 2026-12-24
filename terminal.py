@@ -1,4 +1,5 @@
-import insights
+import insights,continuity
+from PySide6.QtWidgets import QSystemTrayIcon,QMenu,QGridLayout
 import pnl,csv
 from PySide6.QtWidgets import QFileDialog
 import core as C
@@ -539,13 +540,38 @@ class Terminal(QWidget):
         self.selected=self.order.get('symbol',self.selected)
         self.scanstamp='Taranıyor';self.orderhint='';self.nextopen=0;self.openstamp=0
         self.top=box(self,m=14,gap=10)
-        head=box(None,True,10);self.top.addLayout(head);head.addWidget(Mark())
-        head.addWidget(label('CODEGA',20,T,True));head.addWidget(label('RADAR - BOT',20,A,True));head.addWidget(label('  '+updater.CURRENT+'    /    BINANCE SPOT',12,SUB,True));head.addStretch()
+        self.tray=None;self.exiting=False
+        self.installed=getattr(sys,'frozen',False) and not self.testmode
+        self.started=int(time.time()*1000)
+        if self.installed:self.started=continuity.begin(C.folder,C.lock,self.started)
+        self.period=None;self.prices=None;self.quoted=0;self.nextquote=0
+        self.snapshot=None
+        bar=QGridLayout();bar.setContentsMargins(0,0,0,0);self.top.addLayout(bar)
+        bar.setColumnStretch(0,1);bar.setColumnStretch(2,1)
+        head=box(None,True,8);bar.addLayout(head,0,0);head.addWidget(Mark())
+        head.addWidget(label('CODEGA',19,T,True));head.addWidget(label('RADAR - BOT',19,A,True))
+        self.version=label(updater.CURRENT+'   /   BINANCE SPOT',12,SUB,True)
+        head.addWidget(self.version);head.addStretch()
+        self.sessionbox=QFrame();self.sessionbox.setObjectName('sessionBar')
+        self.sessionbox.setStyleSheet('#sessionBar{background:#102334;border:1px solid #254659;border-radius:10px}')
+        bar.addWidget(self.sessionbox,0,1)
+        panel=box(self.sessionbox,True,15,6)
+        self.since=label('',11,SUB,True)
+        self.at=label('Bekleniyor',11,SUB)
+        group=box(None,gap=1);panel.addLayout(group);group.addWidget(self.since);group.addWidget(self.at)
+        self.amounts=[]
+        for title in ['Gerçekleşen','Açık ≈','Toplam ≈ USDT']:
+            group=box(None,gap=1);panel.addLayout(group)
+            group.addWidget(label(title,11,SUB,True))
+            field=label('—',15,T,True);field.setMinimumWidth(76)
+            group.addWidget(field);self.amounts.append(field)
+        self.sessionbox.setToolTip('Bot oturumu • TSİ. Açık pozisyonlar alış maliyetine göre değerlenir. Gelecekteki satış ücreti dahil değildir.')
+        head=box(None,True,7);bar.addLayout(head,0,2);head.addStretch()
         self.net=label('●  Başlatılıyor',12,G,True);self.clock=label('',13,SUB,True)
         head.addWidget(self.net);head.addWidget(self.clock)
         self.lastfailure=None;self.reportwin=None;self.nextsummary=0;self.summarydata=None
         head.addWidget(btn('24 sa K/Z',self.showreport,'main'))
-        head.addWidget(btn('Yenile',self.refresh))
+        self.reloadbtn=btn('Yenile',self.refresh);head.addWidget(self.reloadbtn)
         self.simple=btn('Sade görünüm',self.toggle_simple)
         head.addWidget(self.simple)
         self.strip=box(None,True,10);self.top.addLayout(self.strip)
@@ -658,7 +684,12 @@ class Terminal(QWidget):
         self.switches={}
         for key,txt,d in [('ema','EMA çizgileri',True),('volume','Hacim sütunları',True),('beep','Yeni strateji sinyalinde ses',False),('alerts','Alım ve satış bildirimleri',True),('hide','Tutarları gizle',False)]:
             c=QCheckBox(txt);c.setChecked(self.cfg.get(key,d));settings.addWidget(c);self.switches[key]=c;c.toggled.connect(self.preferences)
+        self.autorun=QCheckBox('Windows ile başlat ve çökme sonrası aç')
+        self.autorun.setEnabled(self.installed)
+        self.autorun.setChecked(self.installed and continuity.enabled())
+        self.autorun.clicked.connect(self.set_startup);settings.addWidget(self.autorun)
         settings.addWidget(btn('Örnek bildirim göster',self.alerts.preview))
+        if self.installed:settings.addWidget(btn('Botu tamamen kapat',self.finish))
         settings.addWidget(label('Strateji kuralları',15,T,True))
         hint=label('15 dk kapanış > EMA 9 > EMA 21\nRSI 50–70  •  Hacim ≥ 1,5 kat\nSaatlik artış %0–3  •  Giriş makası ≤ %0,15\n\nGörüntü ayarları gerçek emir kurallarını değiştirmez. Hızlanan uygun USDT pariteleri de stratejiye girer. Hız tek başına alım sinyali değildir.',12,SUB)
         hint.setWordWrap(True);settings.addWidget(hint)
@@ -687,6 +718,38 @@ class Terminal(QWidget):
         self.layout_mode()
         self.timer=QTimer(self);self.timer.timeout.connect(self.step);self.timer.start(300)
 
+    def set_startup(self,on):
+        try:
+            continuity.startup(on)
+            if on and not getattr(self,'supervised',False):
+                continuity.spawn('--supervise',str(os.getpid()))
+                self.supervised=True
+        except OSError:
+            self.autorun.setChecked(continuity.enabled())
+            self.foot.setText('Windows başlangıcı veya yeniden başlatma ayarlanamadı.')
+
+    def setup_tray(self):
+        if self.autorun.isChecked():self.set_startup(True)
+        if not QSystemTrayIcon.isSystemTrayAvailable():return
+        self.tray=QSystemTrayIcon(QApplication.windowIcon(),self)
+        self.tray.setToolTip(updater.BRAND)
+        self.menu=QMenu(self)
+        self.menu.addAction('Radarı aç',self.reveal)
+        self.menu.addAction('24 saatlik rapor',self.showreport)
+        self.menu.addSeparator()
+        self.menu.addAction('Botu tamamen kapat',self.finish)
+        self.tray.setContextMenu(self.menu)
+        self.tray.activated.connect(lambda reason:self.reveal() if reason==QSystemTrayIcon.Trigger else None)
+        self.tray.show()
+
+    def reveal(self):
+        self.showMaximized();self.raise_();self.activateWindow()
+
+    def finish(self):
+        self.exiting=True
+        if not self.close():self.exiting=False
+        else:QApplication.quit()
+
     def layout_mode(self):
         lite=self.cfg.get('simple',False)
         self.simple.setText('Ayrıntılı görünüm' if lite else 'Sade görünüm')
@@ -703,6 +766,9 @@ class Terminal(QWidget):
     def resizeEvent(self,e):
         super().resizeEvent(e)
         if hasattr(self,'market'):
+            width=e.size().width()
+            self.version.setVisible(width>=1510);self.clock.setVisible(width>=1660)
+            self.net.setVisible(width>=1360);self.reloadbtn.setVisible(width>=1200)
             compact=e.size().width()<1330
             self.market.setColumnHidden(2,compact)
             self.market.setColumnWidth(0,89 if compact else 101)
@@ -903,7 +969,30 @@ class Terminal(QWidget):
             except (C.Slow,C.Limit):self.bus.put((kind,None,300))
             except Exception:self.bus.put((kind,None,30))
         threading.Thread(target=work,daemon=True).start()
+    def draw_session(self):
+        now=int(time.time()*1000)
+        self.since.setText('Oturum K/Z  '+pnl.stamp(self.started)[:5]+'  '+pnl.stamp(self.started)[-8:-3])
+        data=self.period
+        self.snapshot=None
+        note='API bağlı değil' if not C.vault.exists() and not self.testmode else 'Hesaplanıyor…'
+        if data:
+            when,rows,warnings=data
+            active=any(r['active'] for r in rows)
+            if warnings:note='Eksik veri'
+            elif now-when>120000:note='Veri eski'
+            elif active and (not self.quoted or now-self.quoted>15000):note='Fiyat bekleniyor'
+            else:
+                self.snapshot=pnl.totals(data,self.prices if active else None)
+                note='Son '+pnl.stamp(self.quoted if active else when)[-8:] if self.snapshot else 'Eksik fiyat'
+        elif self.nextsummary and C.vault.exists():note='Bağlantı yok'
+        self.at.setText(note)
+        hidden=self.cfg.get('hide')
+        for field,value in zip(self.amounts,self.snapshot or (None,)*3):
+            field.setText('••••' if hidden else '—' if value is None else f'{value:+.4f}')
+            field.setStyleSheet('background:transparent;color:'+(SUB if hidden or value is None else color(value)))
+
     def render_summary(self):
+        self.draw_session()
         available=C.vault.exists() or self.testmode
         self.overview.setVisible(available)
         data=self.summarydata if available else None
@@ -949,7 +1038,7 @@ class Terminal(QWidget):
             self.notice.setText(('Gerçek işlem   •   ' +self.maxtext.text()) if self.stack.currentIndex()==0 else 'Başlatmak için İşlem sekmesindeki tutarları inceleyin.')
     def reset_summary(self):
         self.accountrev=getattr(self,'accountrev',0)+1
-        self.summarydata=None;self.nextsummary=0
+        self.summarydata=self.period=None;self.nextsummary=0
         if self.reportwin:self.reportwin.close();self.reportwin=None
     def forget(self):
         if self.trading or 'probe' in self.busy:return
@@ -1050,9 +1139,18 @@ class Terminal(QWidget):
             if err==300:self.slow=now+300
             if kind=='summary':
                 self.nextsummary=now+90
-                if v and v[0]==getattr(self,'accountrev',0):self.summarydata=v[1]
-                else:self.summarydata=None;self.nextsummary=now+30
+                self.prices=None;self.quoted=self.nextquote=0
+                if v and v[0]==getattr(self,'accountrev',0):
+                    self.summarydata,self.period=v[1]
+                    self.quoted=self.period[0]
+                else:self.summarydata=self.period=None;self.nextsummary=now+30
                 self.render_summary()
+            elif kind=='quote':
+                self.nextquote=now+(err or 5)
+                if v and v[0] is self.period:
+                    self.prices=v[1];self.quoted=int(time.time()*1000)
+                elif not v:self.quoted=0
+                self.draw_session()
             elif kind=='update':
                 self.pending=v
                 self.updateinfo.setText(('Sürüm doğrulanamadı. Yeniden denenecek.' if err else ('Güncelleme hazır' if v else 'Yeni sürüm bulunamadı'))+' • '+stamp)
@@ -1104,6 +1202,10 @@ class Terminal(QWidget):
                 if history:self.nextorders=now+(90 if msg else 30)
                 else:
                     self.nextopen=now+(90 if msg else 15)
+                    state=sorted((r.get('symbol'),r.get('orderId'),r.get('executedQty')) for r in data)
+                    if not msg and getattr(self,'orderstate',state)!=state:
+                        self.period=None;self.nextsummary=0;self.draw_session()
+                    if not msg:self.orderstate=state
                     self.openstamp=now if not msg else 0
                     offline=not C.vault.exists() and not self.testmode
                     summary='API bağla' if offline else 'Emirler alınamadı' if msg else str(count)+' açık emir'
@@ -1165,7 +1267,11 @@ class Terminal(QWidget):
             self.net.setText('API sınırı • Bekliyor');return
         if now>=self.nextsummary and not self.testmode and C.vault.exists() and 'summary' not in self.busy:
             revision=getattr(self,'accountrev',0)
-            self.launch('summary',lambda:(revision,pnl.report()))
+            self.launch('summary',lambda:(revision,pnl.report(self.started)))
+        if self.period and now>=self.nextquote and 'summary' not in self.busy and not self.testmode:
+            pairs={r['symbol'] for r in self.period[1] if r['active']}
+            if pairs:
+                self.launch('quote',lambda period=self.period:(period,{s:C.D(C.get('ticker/price',symbol=s)['price']) for s in pairs}))
         if now>=self.nextopen:self.queryorders()
         if now>=self.nextorders and self.ordermode.currentIndex() and self.stack.currentIndex()==3:self.queryorders(True)
         if not self.cfg.get('simple',False) and now>=self.nexttrace:
@@ -1182,8 +1288,16 @@ class Terminal(QWidget):
             self.launch('chart',lambda:(s,tf,C.get('klines',symbol=s,interval=tf,limit=120)))
     def closeEvent(self,e):
         if self.child and not self.retiring:e.ignore();return
+        if self.installed and not self.exiting and not self.retiring:
+            e.ignore();self.showMinimized()
+            if self.tray:self.tray.showMessage(updater.BRAND,'Radar arka planda çalışıyor. Açmak için görev çubuğundaki simgeye tıklayın.')
+            return
         if self.trading and not self.retiring and QMessageBox.question(self,'Oturum açık','Yeni alımlar ve takip duracak. Borsadaki emirler kalacak. Kapatılsın mı?')!=QMessageBox.Yes:
             e.ignore();return
+        if self.installed and not self.retiring:
+            self.draw_session()
+            continuity.save(C.folder,self.started,int(time.time()*1000),self.snapshot)
+        if self.tray:self.tray.hide()
         self.alerts.clear();self.stop.set();e.accept()
 
 class TradeBus:
@@ -1228,6 +1342,8 @@ def resume(keys,bus,stop):
             bus.put(('trade',sym+' • '+state+' • Oturum sona erdi.',0));return
 
 if __name__=='__main__':
+    if len(sys.argv)==3 and sys.argv[1]=='--supervise':
+        continuity.supervise(int(sys.argv[2]));sys.exit()
     app=QApplication(sys.argv);app.setApplicationName(updater.BRAND);app.setStyle('Fusion');app.setFont(fnt(13));app.setStyleSheet(QSS)
     if '--report' in sys.argv:
         try:hidden=json.loads((C.folder/'ekran.json').read_text(encoding='utf8')).get('hide',False)
@@ -1241,7 +1357,7 @@ if __name__=='__main__':
             (C.folder/sys.argv[2]).touch(exist_ok=False)
         except Exception:sys.exit(2)
     if not mutex.tryLock(75000 if handoff else 100):
-        if handoff:sys.exit(1)
+        if handoff or '--background' in sys.argv:sys.exit(1)
         QMessageBox.information(None,updater.BRAND,'Bir terminal zaten açık. Görev çubuğundan mevcut pencereye geçin.');sys.exit()
     ico=QPixmap(48,48);ico.fill(QColor(BG));mark=Mark();mark.render(ico);app.setWindowIcon(QIcon(ico))
     win=Terminal()
@@ -1256,7 +1372,10 @@ if __name__=='__main__':
             win.grab().scaledToWidth(1350,Qt.SmoothTransformation).save('work/small.png');app.quit()
         QTimer.singleShot(15000,shot)
     else:
-        win.showMaximized()
+        win.setup_tray()
+        if win.tray:app.setQuitOnLastWindowClosed(False)
+        if '--background' in sys.argv:win.showMinimized()
+        else:win.showMaximized()
         if C.lock.exists():QTimer.singleShot(0,win.restore)
     app.exec()
 

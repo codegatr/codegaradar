@@ -1,6 +1,6 @@
 ﻿#define AppName "CODEGA RADAR - BOT"
 #ifndef Version
-#define Version "2.7.1"
+#define Version "2.8.0"
 #endif
 #define Program "CODEGA-RADAR-BOT-" + Version + ".exe"
 #ifndef Payload
@@ -82,6 +82,9 @@ Name: "{group}\{#AppName}"; Filename: "{app}\{#Program}"; WorkingDir: "{app}"; I
 Name: "{group}\24 Saatlik Kâr ve Zarar"; Filename: "{app}\{#Program}"; Parameters: "--report"; WorkingDir: "{app}"; IconFilename: "{app}\codega.ico"; Tasks: report
 Name: "{group}\Kullanım Kılavuzu"; Filename: "{app}\Kilavuz.txt"
 Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#Program}"; WorkingDir: "{app}"; IconFilename: "{app}\codega.ico"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "CODEGA RADAR - BOT"; Flags: uninstallDeleteValue
 
 [Run]
 Filename: "{app}\{#Program}"; WorkingDir: "{app}"; Description: "CODEGA RADAR - BOT uygulamasını aç"; Flags: nowait postinstall skipifsilent; Check: CanLaunch

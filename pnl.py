@@ -35,8 +35,8 @@ def groups(lines,start):
                         break
     return [key for key,end in indexed.items() if end is None or end>=start-60000],missing or pending
 
-def calculate(symbol,trades,end,price,active):
-    start=end-DAY
+def calculate(symbol,trades,end,price,active,start=None):
+    if start is None:start=end-DAY
     qty=cost=fees=realized=sold=spent=received=D(0)
     latest=None
     for t in sorted(trades,key=lambda r:(r['time'],r['id'])):
@@ -67,7 +67,7 @@ def calculate(symbol,trades,end,price,active):
     if latest is None and not active:return None
     mark=qty*price-cost if active and price is not None else None
     return dict(symbol=symbol,time=latest,spent=spent,received=received,fees=fees,
-                sold=sold,net=realized,qty=qty,active=active,mark=mark)
+                sold=sold,net=realized,qty=qty,active=active,mark=mark,price=price)
 
 def match_exit(item,orders,available):
     # OCO legs share one quantity. Never add both exit orders.
@@ -79,14 +79,18 @@ def match_exit(item,orders,available):
     if item['mark'] is not None:item['mark']*=item['covered']/item['qty']
     return True
 
-def report():
+def report(session=None):
     end=C.get('time')['serverTime']
     journal=C.folder/'islemler.txt'
     lines=journal.read_text(encoding='utf8').splitlines() if journal.exists() else []
-    entries,missing=groups(lines,end-DAY)
+    entries,missing=groups(lines,min(end-DAY,session) if session is not None else end-DAY)
     warnings=['Emir kimliği eksik bir kayıt var.'] if missing else []
     rows=[]
-    if not entries:return end,rows,warnings
+    session_rows=[]
+    def result():
+        daily=(end,sorted(rows,key=lambda r:r['time'] or 0,reverse=True),warnings)
+        return daily if session is None else (daily,(end,session_rows,warnings))
+    if not entries:return result()
     keys=C.load_keys(C.vault)
     opened=C.signed(keys,'openOrders')
     balances={}
@@ -119,13 +123,32 @@ def report():
                 continue
             try:
                 item=calculate(symbol,selected,end,prices.get(symbol),isopen)
+                if session is not None:
+                    period=calculate(symbol,selected,end,prices.get(symbol),isopen,session)
+                    if period:session_rows.append(period)
                 if item:
                     rows.append(item)
                     if isopen:
                         legs=[o for o in opened if o['symbol']==symbol and o['orderId'] in ids]
                         if not match_exit(item,legs,balances.get(symbol[:-4])):
                             warnings.append(symbol+' açık miktarı doğrulanamadı.')
-                        elif item['mark'] is None:warnings.append(symbol+' için son fiyat yok.')
+                        else:
+                            if session is not None:
+                                period.update(covered=item['covered'],mark=item['mark'])
+                            if item['mark'] is None:warnings.append(symbol+' için son fiyat yok.')
             except Exception:
                 warnings.append(symbol+' maliyet veya komisyon bilgisi eksik.')
-    return end,sorted(rows,key=lambda r:r['time'] or 0,reverse=True),warnings
+    return result()
+
+
+def totals(data,quotes=None):
+    if not data or data[2]:return None
+    closed=opened=D(0)
+    for r in data[1]:
+        closed+=r['net']
+        if r['active']:
+            if r['mark'] is None or 'covered' not in r:return None
+            price=r['price'] if quotes is None else quotes.get(r['symbol'])
+            if price is None or price<=0:return None
+            opened+=r['mark']+(price-r['price'])*r['covered']
+    return closed,opened,closed+opened
