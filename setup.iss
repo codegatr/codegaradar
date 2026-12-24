@@ -84,7 +84,7 @@ Name: "{group}\Kullanım Kılavuzu"; Filename: "{app}\Kilavuz.txt"
 Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#Program}"; WorkingDir: "{app}"; IconFilename: "{app}\codega.ico"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "CODEGA RADAR - BOT"; Flags: uninstallDeleteValue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "CODEGA RADAR - BOT"; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\{#Program}"; WorkingDir: "{app}"; Description: "CODEGA RADAR - BOT uygulamasını aç"; Flags: nowait postinstall skipifsilent; Check: CanLaunch
