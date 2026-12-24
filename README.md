@@ -4,11 +4,11 @@ Windows için Binance Spot terminali. Piyasa taraması ve mum grafikleri anahtar
 
 ## Strateji laboratuvarı
 
-**Tarama → Karşılaştır** ya da **Ayarlar → Strateji laboratuvarı** ile açılır. Laboratuvar canlı hesaba emir göndermez. Üç bağımsız 30 USDT sanal portföy Radar sinyalini, aynı sinyale en az 2,5 kat hacim ekleyen kuralı ve aynı sinyali 52–62 RSI aralığı ile sınırlayan kuralı karşılaştırır. Her biri aynı anda bir pozisyon açabilir. Aynı strateji aynı 15 dakikalık sinyal mumundan ikinci kez giriş yapmaz.
+**Tarama → Karşılaştır** ya da **Ayarlar → Strateji laboratuvarı** ile açılır. Laboratuvar canlı hesaba emir göndermez. Beş bağımsız 30 USDT sanal portföy Radar sinyalini, aynı sinyale en az 2,5 kat hacim ekleyen kuralı ve aynı sinyali 52–62 RSI aralığı ile sınırlayan kuralı karşılaştırır. Dördüncü portföy Radar sinyaliyle %2 yükseliş sonrası en yüksek gözlemin %1 altına stop yerleştirir. Geçmiş testinde yeni zirve sonraki mumdan itibaren geçerlidir. Beşinci portföy Radar sinyaliyle en geç 60 dakika dolduktan sonraki ilk gözlemde çıkmayı dener. Sabit hedef ve stop önceliklidir. Bu değerler sanal deney varsayımlarıdır. Karşılaştırmanın aynı anda başlaması için 4.0 sürümü yeni sanal kayıt kullanır. Önceki sanal kayıt korunur. Her biri aynı anda bir pozisyon açabilir. Aynı strateji aynı 15 dakikalık sinyal mumundan ikinci kez giriş yapmaz.
 
 Her alım 7 USDT, hedef +%4, stop −%2. Alış ve satışta ayrı ayrı %0,10 ücret ve %0,05 olumsuz kayma varsayılır. Toplam, kapanmış işlemlerin net sonucu ve açık miktarın tahmini satış sonrası sonucudur. Ücret ve kayma sütunları gerçekleşmiş sanal hareketlere aittir. En kötü sütunu en büyük kapanmış zararı, düşüş ise ölçülen portföy değerinin önceki zirvesinden en büyük yüzdesel kaybını gösterir.
 
-**Canlı deneme** yalnızca mevcut taramadan sonraki piyasa ölçümlerini kullanır. İşleme girişte satış kotasyonu, çıkışta alış kotasyonu kullanılır. Ağ kesintisi ve örnekleme araları nedeniyle eşik geçişleri kaçabilir. Son 250 hareket ve toplamlar bu bilgisayarda sanal-v3.json dosyasında tutulur. Borsa emir kuralları, gerçek işlem oturumu kısıtları, sıra ve kısmi dolum modellenmez.
+**Canlı deneme** yalnızca mevcut taramadan sonraki piyasa ölçümlerini kullanır. İşleme girişte satış kotasyonu, çıkışta alış kotasyonu kullanılır. Ağ kesintisi ve örnekleme araları nedeniyle eşik geçişleri kaçabilir. Son 250 hareket ve toplamlar bu bilgisayarda sanal-v4.json dosyasında tutulur. Borsa emir kuralları, gerçek işlem oturumu kısıtları, sıra ve kısmi dolum modellenmez.
 
 **Geçmiş mumlar** bugünkü tarama listesini kullandığından seçim yanlılığı taşır. En fazla 120 kapanmış mumun ilk 50 tanesi göstergeleri hazırlar. Sinyal sadece önceki mumlardan hesaplanır. Hacim oranına göre sıralanır, sonraki açılışta %0,10 toplam makas varsayılır. Aynı mumda iki eşik de görülürse stop önceliklidir. Çıkış saati mum sonudur. Bu test her başarılı taramada yenilenir, canlı denemeye eklenmez ve otomatik strateji değişikliği yapmaz.
 
@@ -28,7 +28,7 @@ Ayarlar bölümünde **Alım ve satış bildirimleri** varsayılan olarak açık
 
 ## Kullanım
 
-[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-3.0.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
+[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.0.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
 
 - **Emirler → Tüm açık emirler** tüm Spot paritelerindeki emirleri gösterir. Açık emirler her sekmede 15 saniyede bir sorgulanır. Sayaca tıklayarak listeyi açabilirsiniz. Parite geçmişi açıkken 30 saniyede bir yenilenir. Başlıktaki emir sayısının yanında sorgu saati vardır.
 - **Seçili parite geçmişi** grafikteki paritenin son 50 emrini listeler. Dolan, kalan, yüzde, durum ve tetik fiyatını kontrol edin. İptal edilmiş emrin dolmayan kısmı açık emir değildir. Aynı gruptaki bağlı satışlar tek pozisyona ait olabilir.
@@ -53,7 +53,7 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-3.0.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.0.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
  
 ## Hızlı hareketler
 
@@ -63,9 +63,9 @@ Strateji, uygun USDT havuzunda günlük hacmi en yüksek 40 pariteye ek olarak e
 
 Açık pozisyon sırasında piyasa taraması sürer. Yeni alım için önceki pozisyonun hedefle kapanması, kalan oturum hakkı ve farklı bir uygun parite gerekir. Stop veya belirsiz emir durumunda yeni alım durur.
 
-## Son 24 saatin kâr ve zararı
+## İşlem geçmişi ve kâr/zarar
 
-Üst menüdeki **24 sa K/Z** düğmesi son 24 saati Türkiye saatiyle gösterir. Ana terminali açmadan yalnızca raporu görüntülemek için EXE dosyasını --report parametresiyle çalıştırabilirsiniz. Ekran açıkken her 60 saniyede bir yenilenir. Yerel CSV dosyaları özel finansal bilgi içerebilir.
+Üstteki **Raporlar** düğmesi yerel bot geçmişini Türkiye saatiyle gösterir. Son 24 saat, 7 gün, 30 gün ve tüm kayıtlar arasından seçim yapabilirsiniz. Grafik, dönemdeki her satış gerçekleşmesini zaman sırasıyla toplar. Açık pozisyonlar grafiğe dahil edilmez. CSV seçilen dönemi içerir. Ana terminali açmadan yalnızca raporu görüntülemek için EXE dosyasını --report parametresiyle çalıştırabilirsiniz. Ekran açıkken her 60 saniyede bir yenilenir. Yerel CSV dosyaları özel finansal bilgi içerebilir.
 
 Rapor yerel bot günlüğündeki emir kimliklerini Binance Spot gerçekleşmeleriyle eşleştirir. Manuel işlemler, yatırma ve çekmeler ile farklı botların işlemleri kapsam dışıdır. Her bağlı emir grubunda satışa düşen maliyet, komisyon sonrası alınan miktardan orantılı hesaplanır. Satılmayan miktar satış zararına eklenmez. Açık tahmin, açık gruplardaki kalan miktarın anlık fiyatı üzerinden hesaplanır. Kapalı gruplardaki küçük bakiyeler CSV sütununda yer alır. Bu değerler tüm cüzdanın günlük değişimini göstermez.
 

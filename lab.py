@@ -1,7 +1,7 @@
 """Isolated paper portfolios. Inputs are public snapshots, never API keys."""
 import json
 
-NAMES=('Radar','Güçlü hacim','Dengeli RSI')
+NAMES=('Radar','Güçlü hacim','Dengeli RSI','İz süren','Süre 60 dk')
 FEE=.001
 SLIP=.0005
 STAKE=7.
@@ -19,7 +19,7 @@ def signal(row):
     return dict(symbol=symbol,close=float(bar[4]),bar=int(bar[6]),rsi=rsi,volume=vol,ref=price)
 
 def accepts(i,s):
-    return i==0 or (i==1 and s['volume']>=2.5) or (i==2 and 52<=s['rsi']<=62)
+    return i in (0,3,4) or (i==1 and s['volume']>=2.5) or (i==2 and 52<=s['rsi']<=62)
 
 def equity(a,mark):
     a['mark']=mark
@@ -81,12 +81,25 @@ class Lab:
         self.event(i,ts,'Alım',s,paid)
         return True
 
-    def mark(self,i,a,ts,bid,low,high):
+    def mark(self,i,a,ts,bid,low,high,opening=None):
         p=a['pos']
         target,stop=p['entry']*1.04,p['entry']*.98
-        reason='Stop' if low<=stop else 'Hedef' if high>=target else None
-        # If a candle crosses both thresholds, assume the stop filled first.
-        raw=min(stop,bid) if reason=='Stop' else target if reason else bid
+        if ts<p.get('observed',p['ts']):return
+        p['observed']=ts
+        # Only earlier observations may raise today's stop.
+        trailing=i==3 and p.get('peak',0)>=p['entry']*1.02
+        if trailing:stop=max(stop,p['peak']*.99)
+        reason=None
+        if low<=stop:
+            reason='İz stop' if trailing else 'Stop'
+            raw=min(stop,bid if opening is None else opening)
+        elif high>=target:
+            reason='Hedef'
+            raw=target
+        else:
+            raw=bid
+            if i==4 and ts-p['ts']+int(opening is not None)>=4*STEP:reason='Süre'
+            if i==3:p['peak']=max(p.get('peak',0),high)
         price=raw*(1-SLIP)
         proceeds=p['units']*price
         net=proceeds*(1-FEE)-STAKE*(1+FEE)
@@ -113,7 +126,7 @@ class Lab:
                 a['missing']=not q or q[0]<=p['ts'] or not 0<=now-q[0]<=60000 or not 0<q[1]<=q[2]
                 if not a['missing']:
                     self.mark(i,a,q[0],q[1],q[1],q[1])
-                    changed|=not a['pos']
+                    changed|=not a['pos'] or i==3
                 continue
             for s in self.pending:
                 q=quotes.get(s['symbol'])
@@ -156,5 +169,5 @@ def replay(rows,analyse):
             if a['pos']:
                 bar=bars[a['pos']['symbol']][j]
                 op,hi,lo,close=[float(x)*.9995 for x in bar[1:5]]
-                lab.mark(i,a,bar[6],op if lo<=a['pos']['entry']*.98 else close,lo,hi)
+                lab.mark(i,a,bar[6],close,lo,hi,opening=op)
     return lab

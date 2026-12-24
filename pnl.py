@@ -39,6 +39,7 @@ def calculate(symbol,trades,end,price,active,start=None):
     if start is None:start=end-DAY
     qty=cost=fees=realized=sold=spent=received=D(0)
     latest=None
+    realized_events=[]
     for t in sorted(trades,key=lambda r:(r['time'],r['id'])):
         if t['time']>end:continue
         inside=t['time']>start
@@ -64,9 +65,10 @@ def calculate(symbol,trades,end,price,active,start=None):
                 sold+=units
                 received+=value-quote
                 realized+=value-quote-matched
+                realized_events.append((t["time"],value-quote-matched))
     if latest is None and not active:return None
     mark=qty*price-cost if active and price is not None else None
-    return dict(symbol=symbol,time=latest,spent=spent,received=received,fees=fees,
+    return dict(symbol=symbol,time=latest,events=realized_events,spent=spent,received=received,fees=fees,
                 sold=sold,net=realized,qty=qty,active=active,mark=mark,price=price)
 
 def match_exit(item,orders,available):
@@ -79,11 +81,16 @@ def match_exit(item,orders,available):
     if item['mark'] is not None:item['mark']*=item['covered']/item['qty']
     return True
 
-def report(session=None):
+def window_start(end,days):
+    if days not in (1,7,30,None):raise ValueError('Geçersiz dönem')
+    return max(0,end-days*DAY) if days else 0
+
+def report(session=None,*,days=1):
     end=C.get('time')['serverTime']
     journal=C.folder/'islemler.txt'
     lines=journal.read_text(encoding='utf8').splitlines() if journal.exists() else []
-    entries,missing=groups(lines,min(end-DAY,session) if session is not None else end-DAY)
+    start=window_start(end,days)
+    entries,missing=groups(lines,min(start,session) if session is not None else start)
     warnings=['Emir kimliği eksik bir kayıt var.'] if missing else []
     rows=[]
     session_rows=[]
@@ -122,7 +129,7 @@ def report(session=None):
                 warnings.append(symbol+' gerçekleşmeleri doğrulanamadı.')
                 continue
             try:
-                item=calculate(symbol,selected,end,prices.get(symbol),isopen)
+                item=calculate(symbol,selected,end,prices.get(symbol),isopen,start)
                 if session is not None:
                     period=calculate(symbol,selected,end,prices.get(symbol),isopen,session)
                     if period:session_rows.append(period)
@@ -152,3 +159,10 @@ def totals(data,quotes=None):
             if price is None or price<=0:return None
             opened+=r['mark']+(price-r['price'])*r['covered']
     return closed,opened,closed+opened
+
+
+def realized_path(rows):
+    points=[D(0)]
+    for _,net in sorted((event for r in rows for event in r['events']),key=lambda x:x[0]):
+        points.append(points[-1]+net)
+    return points

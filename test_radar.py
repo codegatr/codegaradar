@@ -19,7 +19,7 @@ class PaperTests(unittest.TestCase):
             l.pulse({'ABCUSDT':(ts,bid,ask)},ts+1)
             self.assertFalse(l.events)
         l.pulse({'ABCUSDT':(1200,99.9,100)},1201)
-        self.assertEqual([bool(a['pos']) for a in l.accounts],[True,False,True])
+        self.assertEqual([bool(a['pos']) for a in l.accounts],[True,False,True,True,True])
         self.assertLess(l.accounts[0]['mark'],0)
         l.pulse({'ABCUSDT':(1350,105,105.1)},1351)
         a=l.accounts[0]
@@ -36,7 +36,7 @@ class PaperTests(unittest.TestCase):
             l.scan([self.sample(66,3)],1050)
             l.pulse({'ABCUSDT':(1150,100,100)},1151)
             l=lab.Lab(p)
-            self.assertEqual([bool(a['pos']) for a in l.accounts],[True,True,False])
+            self.assertEqual([bool(a['pos']) for a in l.accounts],[True,True,False,True,True])
             l.pulse({'ABCUSDT':(1250,90,91)},1251)
             a=l.accounts[0]
             self.assertLess(a['net'],-.7)
@@ -55,6 +55,38 @@ class PaperTests(unittest.TestCase):
             self.assertEqual(a['closed'],1)
             self.assertLess(a['net'],-.14)
         self.assertEqual(l.events[0][2],'Stop')
+
+    def test_trailing_uses_prior_peak(self):
+        import lab
+        book=lab.Lab();a=book.accounts[3]
+        book.enter(3,a,lab.signal(self.sample()),100,1200)
+        book.mark(3,a,1300,102,99,103,opening=100)
+        self.assertEqual(a['closed'],0)
+        book.mark(3,a,1400,101,101,102,opening=102)
+        self.assertEqual(book.events[0][2],'İz stop')
+        self.assertAlmostEqual(book.events[0][4],103*.99*(1-lab.SLIP))
+        self.assertGreater(a['net'],0)
+
+    def test_timed_exit_and_fixed_control(self):
+        import lab
+        book=lab.Lab()
+        for i in (0,4):
+            a=book.accounts[i]
+            book.enter(i,a,lab.signal(self.sample()),100,1200)
+            book.mark(i,a,1200+4*lab.STEP-1,100,100,100)
+            self.assertEqual(a['closed'],0)
+            book.mark(i,a,1200+4*lab.STEP,100,100,100)
+        self.assertEqual(book.events[0][2],'Süre')
+        self.assertIsNotNone(book.accounts[0]['pos'])
+        self.assertIsNone(book.accounts[4]['pos'])
+
+    def test_window_and_path(self):
+        import pnl
+        end=50*pnl.DAY
+        for days in [1,7,30,None]:
+            self.assertEqual(pnl.window_start(end,days),end-(days or 50)*pnl.DAY)
+        self.assertEqual(pnl.realized_path([dict(events=[(3,1)]),dict(events=[(1,-4),(2,2)])]),[0,-4,-2,-1])
+        with self.assertRaises(ValueError):pnl.window_start(end,2)
 
     def test_no_exchange_access(self):
         import lab,ast

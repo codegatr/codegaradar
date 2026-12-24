@@ -272,12 +272,41 @@ def progress(a):
         return t.rstrip('0').rstrip('.') if '.' in t else t
     return (float(min(100,max(0,done*100/total))) if total>0 else None,display(total) if total else '—',display(done),display(max(total-done,0)) if total else '—')
 
+class NetChart(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(88)
+        self.values=[]
+        self.setToolTip('Her satış gerçekleşmesinden sonra dönem başından itibaren biriken net sonuç. Yatay eksen işlem sırasıdır.')
+    def paintEvent(self,event):
+        p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(),QColor(P))
+        p.setFont(fnt(12,True));p.setPen(QColor(SUB))
+        p.drawText(12,24,'Birikimli net K/Z')
+        p.drawText(12,45,'USDT  /  Satış sırası')
+        if len(self.values)<2:
+            p.drawText(190,45,'Bu dönemde satış yok.')
+            return
+        low,high=min(self.values),max(self.values)
+        span=float(high-low) or 1
+        def y(v):return 12+float(high-v)*62/span
+        right=self.width()-100
+        p.setPen(pen(LINE,1));p.drawLine(QPointF(165,y(0)),QPointF(right,y(0)))
+        pts=[QPointF(165+i*(right-165)/(len(self.values)-1),y(v)) for i,v in enumerate(self.values)]
+        for i in range(1,len(pts)):
+            p.setPen(pen(A if self.values[i]>=self.values[i-1] else R,2))
+            p.drawLine(pts[i-1],pts[i])
+        for pt,v in zip(pts,self.values):
+            p.setPen(Qt.NoPen);p.setBrush(QColor(color(v)));p.drawEllipse(pt,3,3)
+        p.setPen(QColor(color(self.values[-1])))
+        p.drawText(right+10,int(pts[-1].y())+5,f'{self.values[-1]:+.5f}')
+
 class ProfitReport(QWidget):
     def __init__(self,parent=None,hidden=False):
         super().__init__(parent,Qt.Window)
         self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground)
-        self.setWindowTitle(updater.BRAND+'   /   24 Saatlik Kâr ve Zarar')
-        self.resize(1080,605);self.setMinimumSize(920,500)
+        self.setWindowTitle(updater.BRAND+'   /   İşlem geçmişi')
+        self.resize(1160,736);self.setMinimumSize(960,590)
         self.q=queue.Queue();self.data=None;self.loading=False
         root=box(self,m=20,gap=13)
         self.mask=QCheckBox('Tutarları gizle');self.mask.setChecked(hidden)
@@ -285,7 +314,11 @@ class ProfitReport(QWidget):
         self.export=btn('CSV kaydet',self.save);self.export.setEnabled(False)
         self.reload=btn('Yenile',self.fetch,'main')
         row(root,Mark(),label('CODEGA',18,T,True),label('RADAR - BOT',18,A,True),None,self.mask,self.export,self.reload)
-        row(root,label('Son 24 saat',24,T,True),label(' /   Bot işlemleri   •   Spot   •   USDT',13,SUB),None)
+        self.range=combo(['Son 24 saat','Son 7 gün','Son 30 gün','Tüm geçmiş'],'Tüm geçmiş')
+        self.range.setMinimumWidth(160)
+        self.days=None
+        self.range.currentIndexChanged.connect(self.change_range)
+        row(root,label('İşlem geçmişi',22,T,True),label(' /   Bot işlemleri   •   Spot   •   USDT',13,SUB),None,self.range)
         self.period=label('Binance işlem geçmişi sorgulanıyor…',13,SUB)
         root.addWidget(self.period)
         grid=box(None,True,10);root.addLayout(grid)
@@ -293,11 +326,12 @@ class ProfitReport(QWidget):
         for title,col in [('Gerçekleşen net',T),('Kâr',A),('Zarar',R),('Komisyon ≈',G),('Açık K/Z ≈',B)]:
             c=card(grid,1,13);c.addWidget(label(title,13,SUB,True))
             v=label('—',21,col,True);c.addWidget(v);self.metrics.append(v)
+        self.curve=NetChart();root.addWidget(self.curve)
         section=card(root,1,15)
         self.counts=label('',12,SUB)
         row(section,label('İşlem grupları',16,T,True),None,self.counts)
         self.headers=['Son işlem','Parite','Durum','Alış tutarı','Net satış','Ücret ≈','Net K/Z','Açık K/Z ≈']
-        self.tbl=table(self.headers);section.addWidget(self.tbl,1)
+        self.tbl=table(self.headers);self.tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents);section.addWidget(self.tbl,1)
         self.status=label('',13,G);self.status.setWordWrap(True);root.addWidget(self.status)
         note=label('Net sonuç, satılan miktarın komisyon dahil maliyetine göre hesaplanır. Ücretleri tekrar düşmeyin. Açık K/Z, cüzdanda doğrulanan satış emri miktarının son fiyatla tahminidir. Gelecek satış komisyonu hariçtir. Manuel işlemler ve diğer hesap hareketleri kapsam dışıdır.',12,SUB)
         note.setWordWrap(True);root.addWidget(note)
@@ -306,24 +340,35 @@ class ProfitReport(QWidget):
     def showEvent(self,e):
         super().showEvent(e)
         if not self.data:self.fetch()
+    def change_range(self,index):
+        self.days=(1,7,30,None)[index]
+        self.data=None;self.render();self.fetch()
+    def start_label(self,end):
+        return pnl.stamp(pnl.window_start(end,self.days)) if self.days else 'İlk yerel kayıt'
     def fetch(self):
         if self.loading or not self.isVisible():return
+        days=self.days
+        self.range.setEnabled(False)
+        if self.data is None:self.period.setText('Binance işlemleri doğrulanıyor…')
         self.loading=True;self.reload.setEnabled(False);self.reload.setText('Alınıyor…')
         def run():
-            try:self.q.put(pnl.report())
+            try:self.q.put(pnl.report(days=days))
             except Exception:self.q.put(None)
         threading.Thread(target=run,daemon=True).start()
     def poll(self):
         if self.q.empty():return
-        self.data=self.q.get();self.loading=False;self.reload.setEnabled(True);self.reload.setText('Yenile');self.render()
+        self.range.setEnabled(True);self.data=self.q.get();self.loading=False;self.reload.setEnabled(True);self.reload.setText('Yenile');self.render()
     def render(self,*_):
         hide=self.mask.isChecked()
         self.export.setEnabled(bool(self.data) and not hide)
+        self.curve.setVisible(bool(self.data) and not hide)
+        self.curve.values=pnl.realized_path(self.data[1]) if self.data and not hide else []
+        self.curve.update()
         if not self.data:
             for v in self.metrics:v.setText('—')
             self.tbl.setRowCount(0);self.counts.clear();self.period.setText('Veri alınamadı • Bağlantıyı kontrol edip yenileyin.');self.status.clear();return
         end,rows,warnings=self.data
-        self.period.setText(pnl.stamp(end-pnl.DAY)+'    →    '+pnl.stamp(end)+'    TSİ     •     60 sn arayla yenilenir')
+        self.period.setText(self.start_label(end)+'    →    '+pnl.stamp(end)+'    TSİ     •     60 sn arayla yenilenir')
         wins=[r['net'] for r in rows if r['net']>0];losses=[r['net'] for r in rows if r['net']<0]
         marks=[r['mark'] for r in rows if r['active']]
         self.counts.setText(f'{len(wins)} kârlı   /   {len(losses)} zararlı   /   {len(marks)} açık')
@@ -337,13 +382,13 @@ class ProfitReport(QWidget):
         records=[]
         for r in rows:
             def result(n):return (amount(n),SUB if hide else color(n))
-            records.append([pnl.stamp(r['time'])[-8:] if r['time'] else 'Önceki',r['symbol'],('Açık',B) if r['active'] else ('Kapalı',SUB),amount(r['spent']),amount(r['received']),amount(r['fees']),result(r['net'] if r['sold'] else None),result(r['mark'])])
+            records.append([pnl.stamp(r['time']) if r['time'] else 'Önceki',r['symbol'],('Açık',B) if r['active'] else ('Kapalı',SUB),amount(r['spent']),amount(r['received']),amount(r['fees']),result(r['net'] if r['sold'] else None),result(r['mark'])])
         fill(self.tbl,records)
-        self.status.setText(('Kısmi rapor • Yalnızca doğrulananlar dahil. '+' '.join(dict.fromkeys(warnings))) if warnings else ('Son 24 saatte kayıtlı bot işlemi bulunamadı.' if not rows else 'Binance gerçekleşmeleri   •   Açık tahmin, gerçekleşen nete eklenmez.'))
+        self.status.setText(('Kısmi rapor • Yalnızca doğrulananlar dahil. '+' '.join(dict.fromkeys(warnings))) if warnings else ('Bu dönemde kayıtlı bot işlemi bulunamadı.' if not rows else 'Binance gerçekleşmeleri   •   Açık tahmin, gerçekleşen nete eklenmez.'))
     def save(self):
         if not self.data or self.mask.isChecked():return
         end,rows,warnings=self.data
-        path,_=QFileDialog.getSaveFileName(self,'Raporu kaydet','CODEGA-'+str(end)+'.csv','CSV (*.csv)')
+        path,_=QFileDialog.getSaveFileName(self,'Raporu kaydet','CODEGA-'+str(self.days or 'tum')+'-'+str(end)+'.csv','CSV (*.csv)')
         if not path:return
         try:
             with open(path,'w',encoding='utf-8-sig',newline='') as f:
@@ -351,7 +396,7 @@ class ProfitReport(QWidget):
                 writer.writerow(['Başlangıç TSİ','Bitiş TSİ','Kapsam',*self.headers,'Satılan adet','Grup bakiyesi'])
                 for r in rows:
                     def num(v):return '' if v is None else format(v,'.10f').replace('.',',')
-                    writer.writerow([pnl.stamp(end-pnl.DAY),pnl.stamp(end),'Kısmi' if warnings else 'Bot Spot USDT',pnl.stamp(r['time']) if r['time'] else '',r['symbol'],'Açık' if r['active'] else 'Kapalı',*[num(r[k]) for k in ('spent','received','fees','net','mark','sold','qty')]])
+                    writer.writerow([self.start_label(end),pnl.stamp(end),'Kısmi' if warnings else 'Bot Spot USDT',pnl.stamp(r['time']) if r['time'] else '',r['symbol'],'Açık' if r['active'] else 'Kapalı',*[num(r[k]) for k in ('spent','received','fees','net','mark','sold','qty')]])
         except OSError:QMessageBox.warning(self,'CSV','Dosya kaydedilemedi.')
 
 
@@ -526,7 +571,7 @@ class Comparison(QWidget):
         self.owner=owner
         self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground)
         self.setWindowTitle(updater.BRAND+'   /   Strateji laboratuvarı')
-        self.resize(1150,690);self.setMinimumSize(1010,580)
+        self.resize(1150,766);self.setMinimumSize(1010,640)
         root=box(self,gap=12,m=18)
         self.mode=combo(['Canlı deneme','Geçmiş mumlar'],'Canlı deneme')
         self.mode.setMinimumWidth(165)
@@ -534,12 +579,13 @@ class Comparison(QWidget):
         self.range=label('',13,SUB)
         root.addWidget(self.range)
         self.stats=table(['Strateji','Pozisyon','Kapanan','Başarı','Net K/Z','Açık ≈','Toplam ≈','En kötü','Düşüş','Ücret','Kayma'])
-        self.stats.setFixedHeight(140)
+        self.stats.setFixedHeight(204)
         self.stats.setFont(fnt(12))
         root.addWidget(self.stats)
         notes=card(root,pad=11)
         notes.addWidget(label('Radar sinyali   /   Güçlü hacim ≥ 2,5×   /   Dengeli RSI 52–62     •     Her stratejide aynı anda tek pozisyon',13,T,True))
         notes.addWidget(label('30 USDT başlangıç   •   7 USDT / işlem   •   Hedef +%4   •   Stop −%2   •   Her yönde varsayılan komisyon %0,10 ve kayma %0,05',12,SUB))
+        notes.addWidget(label('Radar girişleriyle iki ek test   •   +%2 sonrası zirvenin %1 altında iz süren stop   •   60 dakika sonunda çıkış',12,B,True))
         self.note=label('',12,G);self.note.setWordWrap(True);notes.addWidget(self.note)
         row(root,label('Sanal işlem günlüğü',16,T,True),None,label('TSİ   /   USDT   •   Son 250 hareket',12,SUB))
         self.log=table(['Tarih ve saat','Strateji','Hareket','Parite','Fiyat','RSI','Hacim ×','Net K/Z'])
@@ -584,7 +630,7 @@ class Terminal(QWidget):
         except Exception:self.cfg={}
         self.old=C.legacy();self.trading=False;self.recovering=False;self.stop=threading.Event();self.workid=0;self.selected='BTCUSDT'
         self.order={};self.selwatch=set(self.cfg.get('stars',[]));self.testmode='--test' in sys.argv
-        self.lab=lab.Lab(None if self.testmode else C.folder/'sanal-v3.json')
+        self.lab=lab.Lab(None if self.testmode else C.folder/'sanal-v4.json')
         self.labwin=None;self.replay=None;self.labcount=0
         self.lastsignal=set();self.orderread()
         if not self.testmode:
@@ -627,7 +673,7 @@ class Terminal(QWidget):
         self.net=label('●  Başlatılıyor',12,G,True);self.clock=label('',13,SUB,True)
         head.addWidget(self.net);head.addWidget(self.clock)
         self.lastfailure=None;self.reportwin=None;self.nextsummary=0;self.summarydata=None
-        head.addWidget(btn('24 sa K/Z',self.showreport,'main'))
+        head.addWidget(btn('Raporlar',self.showreport,'main'))
         self.reloadbtn=btn('Yenile',self.refresh);head.addWidget(self.reloadbtn)
         self.simple=btn('Sade görünüm',self.toggle_simple)
         head.addWidget(self.simple)
@@ -797,7 +843,7 @@ class Terminal(QWidget):
         self.tray.setToolTip(updater.BRAND)
         self.menu=QMenu(self)
         self.menu.addAction('Radarı aç',self.reveal)
-        self.menu.addAction('24 saatlik rapor',self.showreport)
+        self.menu.addAction('İşlem geçmişi',self.showreport)
         self.menu.addSeparator()
         self.menu.addAction('Botu tamamen kapat',self.finish)
         self.tray.setContextMenu(self.menu)
@@ -1072,7 +1118,7 @@ class Terminal(QWidget):
             if not warnings:
                 values=[sum(r['net'] for r in rows) if rows else None,sum(r['mark'] for r in active) if active and all(r['mark'] is not None for r in active) else None]
                 note=('USDT   •   '+str(sum(r['net']>0 for r in rows))+' kârlı   /   '+str(sum(r['net']<0 for r in rows))+' zararlı') if rows else 'Son 24 saatte kayıtlı işlem yok.'
-            else:note='Eksik veri   •   24 sa K/Z raporunu kontrol edin.'
+            else:note='Eksik veri   •   Raporlar bölümünü kontrol edin.'
         elif available and self.nextsummary:note='Rapor alınamadı. Bağlantıyı kontrol edin.'
         self.summarynote.setText(note)
         hidden=self.cfg.get('hide')
