@@ -7,6 +7,47 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import updater as u
 from terminal import progress
 
+class UniverseTests(unittest.TestCase):
+    def sample(self,s,price=100,ratio=5,seconds=60):
+        return (s,'USDT','Yukarı',price,1,60,ratio,.1,seconds,1000,1)
+
+    def test_history_and_stale(self):
+        import universe as u
+        book=u.Universe()
+        pairs={'XUSDT':'USDT','YTRY':'TRY'}
+        for t,price in [(1,100),(601,110),(901,121)]:
+            book.refresh(pairs,[self.sample('XUSDT',price)],{'XUSDT':t},t)
+        x,y=book.snapshot
+        self.assertAlmostEqual(x.five,10)
+        self.assertAlmostEqual(x.fifteen,21)
+        self.assertIsNone(y.tick)
+        self.assertEqual(u.select(book.snapshot,group=5),[y])
+        self.assertEqual(u.select(book.snapshot,group=1),[x])
+        book.refresh(pairs,[self.sample('XUSDT')],{'XUSDT':1450},1450)
+        self.assertIsNone(book.snapshot[0].fifteen)
+        self.assertIsNone(book.snapshot[0].five)
+
+    def test_best_pair_after_filtering(self):
+        import universe as u
+        x=u.Pair('XUSDT','X','USDT',self.sample('XUSDT'))
+        y=u.Pair('XTRY','X','TRY',self.sample('XTRY',ratio=8))
+        z=u.Pair('币安人生USDT','币安人生','USDT')
+        self.assertEqual(u.select([x,y,z],unique=True),[y,z])
+        self.assertEqual(u.select([x,y,z],'x','USDT',unique=True),[x])
+        self.assertEqual(u.select([x,y,z],'币安'),[z])
+        self.assertEqual(u.select([x,y,z],group=4,stars={'XTRY'}),[y])
+
+    def test_no_new_data_requests(self):
+        import core
+        info=dict(symbols=[dict(symbol='XUSDT',baseAsset='X',quoteAsset='USDT',isSpotTradingAllowed=True,status='TRADING')])
+        tick=dict(symbol='XUSDT',closeTime=100000,lastId=5,priceChangePercent='1',lastPrice='10',bidPrice='10',askPrice='10.01',count=100)
+        with patch.object(core,'public',side_effect=[info,[tick]]) as api,patch.object(core.time,'time',return_value=100),patch.object(core,'motion',(0,{})):
+            feed=core.Pulse();feed.updated=-1000
+            result=feed.fetch()
+            self.assertEqual(api.call_count,2)
+            self.assertEqual(len(result[0]),11)
+            self.assertEqual(result[0],feed.universe.snapshot[0].tick)
+
 class PaperTests(unittest.TestCase):
     def sample(self,rsi=60,vol=2):
         return ('ABCUSDT',100,0,1,.1,'İzle',1,rsi,vol,0,0,0,[[0,0,0,0,100,0,1000]])

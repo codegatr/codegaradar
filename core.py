@@ -374,23 +374,31 @@ def public(path, **args):
     if code!=b'200':raise ValueError()
     return json.loads(body)
 
+from universe import Universe
+
 class Pulse:
     def __init__(self):
         self.snap=deque(maxlen=7)
         self.pairs={}
         self.updated=0
         self.lab_quotes={}
+        self.universe=Universe()
     def fetch(self):
         if time.time()-self.updated>900:
             data=public('exchangeInfo',permissions='SPOT',symbolStatus='TRADING',showPermissionSets='false')
             pairs={x['symbol']:x['quoteAsset'] for x in data['symbols'] if x.get('isSpotTradingAllowed') and x.get('status')=='TRADING'}
             if not pairs:raise ValueError()
+            self.universe.bases={x['symbol']:x['baseAsset'] for x in data['symbols'] if x['symbol'] in pairs}
             self.pairs=pairs
             self.updated=time.time()
         ticks=public('ticker/24hr')
         prices={t['symbol']:float(t['priceChangePercent']) for t in ticks}
         rows=[(*x,prices[x[0]]) for x in self.measure(ticks,time.time())]
         measure_speed(rows)
+        try:
+            self.universe.refresh(self.pairs,rows,{s:t[0] for s,t in self.snap[-1].items()},time.time())
+        except Exception:
+            self.universe.updated=0
         return rows
     def measure(self,ticks,now):
         fresh={}

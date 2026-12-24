@@ -1,4 +1,4 @@
-import insights,continuity,lab
+import insights,continuity,lab,universe
 from PySide6.QtWidgets import QSystemTrayIcon,QMenu,QGridLayout
 import pnl,csv
 from PySide6.QtWidgets import QFileDialog
@@ -621,6 +621,84 @@ class Comparison(QWidget):
         fill(self.stats,lines)
         fill(self.log,[[pnl.stamp(ts)[0:5]+' '+pnl.stamp(ts)[-8:],name,(kind,R if kind=='Stop' else A if kind=='Hedef' else B),symbol,fmt(price),f'{rsi:.1f}',f'{vol:.2f}',money(net) if net is not None else '—'] for ts,name,kind,symbol,price,rsi,vol,net in (book.events if book else [])])
 
+class SpotRadar(QWidget):
+    def __init__(self,owner):
+        super().__init__(owner,Qt.Window)
+        self.owner=owner
+        self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground)
+        self.setWindowTitle(updater.BRAND+'   /   Altcoin radarı')
+        self.resize(1200,750);self.setMinimumSize(980,570)
+        root=box(self,gap=11,m=16)
+        self.status=label('',12,SUB)
+        row(root,Mark(),label('Altcoin radarı',22,T,True),label('BINANCE SPOT   /   İZLEME',12,A,True),None,self.status)
+        summary=box(None,True,9);root.addLayout(summary)
+        self.metrics=[]
+        for title,col in [('Aktif parite',T),('Baz varlık',B),('Güncel fiyat',A),('Ani hareket',G),('Veri bekleyen',SUB)]:
+            panel=card(summary,1,11);panel.addWidget(label(title,12,SUB,True))
+            v=label('—',21,col,True);panel.addWidget(v);self.metrics.append(v)
+        self.search=QLineEdit();self.search.setClearButtonEnabled(True);self.search.setPlaceholderText('Varlık veya parite ara')
+        self.quote=combo(['Tüm piyasalar'],'Tüm piyasalar')
+        self.group=combo(['Tümü','Ani hareket','24 sa yükselen','24 sa düşen','Favoriler','Veri bekleyen','Makas ≤ %0,15'],'Tümü')
+        self.sort=combo(['Hız çarpanı','İşlem / dk','5 dk yükseliş','15 dk yükseliş','24 sa yükseliş','24 sa düşüş','24 sa işlem','Dar makas'],'Hız çarpanı')
+        self.single=QCheckBox('Varlık başına tek satır')
+        row(root,self.search,self.quote,self.group,self.sort,self.single)
+        self.tbl=table(['Parite','Son fiyat','Kısa %','5 dk %','15 dk %','24 sa %','İşlem/dk','Hız ×','Makas %','Durum'])
+        self.tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents)
+        self.tbl.setFont(fnt(12));root.addWidget(self.tbl,1)
+        self.tbl.cellDoubleClicked.connect(self.openpair)
+        self.prev=btn('‹  Önceki',lambda:self.turn(-1))
+        self.next=btn('Sonraki  ›',lambda:self.turn(1))
+        self.page=0;self.count=label('',12,SUB)
+        row(root,self.count,None,self.prev,self.next,btn('Grafikte aç',self.openpair,'main'))
+        tips=label('Kısa değişim son 10–85 saniyelik ölçümdür. 5 ve 15 dakika sütunları veri biriktikçe dolar. Hız, son işlem sıklığının günlük ortalamaya oranıdır. Sıralama alım sinyali değildir.',12,SUB)
+        tips.setWordWrap(True);root.addWidget(tips)
+        self.search.textChanged.connect(self.reset)
+        for c in (self.group,self.sort,self.quote):c.currentIndexChanged.connect(self.reset)
+        self.single.toggled.connect(self.reset)
+        self.timer=QTimer(self);self.timer.timeout.connect(self.expire);self.timer.start(5000)
+    def expire(self):
+        if self.isVisible() and time.time()-self.owner.feed.universe.updated>90:self.render()
+    def turn(self,delta):
+        self.page+=delta;self.render();self.tbl.scrollToTop()
+    def reset(self,*_):
+        self.page=0;self.render();self.tbl.scrollToTop()
+    def openpair(self,*_):
+        i=self.tbl.currentRow()
+        if i<0 or not self.tbl.item(i,0):return
+        s=self.tbl.item(i,0).text()
+        if s not in self.owner.tick or time.time()-self.owner.feed.universe.updated>90:
+            self.status.setText('Bu parite için güncel fiyat bekleniyor.');return
+        self.owner.choose(s);self.hide();self.owner.reveal()
+    def render(self):
+        if not self.isVisible():return
+        feed=self.owner.feed.universe
+        data=feed.snapshot
+        fresh=bool(self.owner.mov) and time.time()-feed.updated<=90
+        if not fresh:data=[universe.Pair(p.symbol,p.base,p.quote) for p in data]
+        self.status.setText('Son ölçüm   '+time.strftime('%H:%M:%S',time.localtime(feed.updated)) if fresh else 'Güncel veri bekleniyor')
+        quotes=sorted({p.quote for p in data},key=lambda x:(x not in ('USDT','TRY','USDC'),x))
+        if quotes!=getattr(self,'quotes',None):
+            self.quotes=quotes
+            old=self.quote.currentText()
+            self.quote.blockSignals(True);self.quote.clear();self.quote.addItems(['Tüm piyasalar',*quotes]);self.quote.setCurrentText(old);self.quote.blockSignals(False)
+        live=sum(p.tick is not None for p in data)
+        for v,n in zip(self.metrics,(len(data),len({p.base for p in data}),live,sum(p.fast for p in data),len(data)-live)):v.setText(str(n))
+        pairs=universe.select(data,self.search.text(),self.quote.currentText() if self.quote.currentIndex()>0 else '',self.group.currentIndex(),self.sort.currentIndex(),self.single.isChecked(),self.owner.selwatch)
+        total=len(pairs);last=max(0,(total-1)//100)
+        self.page=max(0,min(last,self.page))
+        self.prev.setEnabled(self.page>0);self.next.setEnabled(self.page<last)
+        self.count.setText(f'{total} sonuç    •    Sayfa {self.page+1} / {last+1}    •    Grafiği açmak için çift tıkla')
+        records=[]
+        for p in pairs[100*self.page:100*self.page+100]:
+            r=p.tick
+            if not r:records.append([p.symbol]+['—']*8+['Bekliyor']);continue
+            vals=[(pct(x),color(x)) for x in (r[4],p.five,p.fifteen,r[10])]
+            speed=r[6] if (r[8] or 0)>=40 and (r[5] or 0)*r[8]/60>=30 else None
+            records.append([(p.symbol,G if p.symbol in self.owner.selwatch else T),fmt(r[3]),*vals,
+                '—' if r[5] is None else f'{r[5]:.1f}',('—' if speed is None else f'{speed:.1f}×',G if p.fast else SUB),
+                '—' if r[7] is None else f'{r[7]:.3f}',(r[2],G if p.fast else SUB)])
+        fill(self.tbl,records)
+
 class Terminal(QWidget):
     def __init__(self):
         super().__init__();self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground);self.setWindowTitle(updater.BRAND+' '+updater.CURRENT);self.resize(1550,890);self.setMinimumSize(1120,680)
@@ -684,7 +762,8 @@ class Terminal(QWidget):
         body=box(None,True,10);self.top.addLayout(body,1)
         left=card(body,26,12);center=QWidget();mid=box(center,False,10);body.addWidget(center,49);right=card(body,26,14)
         self.pulsecount=label('—',11,SUB)
-        row(left,label('Piyasa',18,T,True),None,self.pulsecount)
+        self.radarwin=None
+        row(left,btn('Altcoin radarı',self.spotradar,'main'),None,self.pulsecount)
         self.orbit=Orbit(self.choose);left.addWidget(self.orbit,2)
         self.breadth=Breadth();left.addWidget(self.breadth)
         self.search=QLineEdit();self.search.setPlaceholderText('Parite ara');self.search.setClearButtonEnabled(True)
@@ -821,6 +900,10 @@ class Terminal(QWidget):
         self.first=True;self.tab(3 if self.testmode else 0);self.budget();self.preferences();self.choose(self.selected);self.guard()
         self.layout_mode()
         self.timer=QTimer(self);self.timer.timeout.connect(self.step);self.timer.start(300)
+
+    def spotradar(self):
+        if self.radarwin is None:self.radarwin=SpotRadar(self)
+        self.radarwin.showNormal();self.radarwin.raise_();self.radarwin.activateWindow();self.radarwin.render()
 
     def compare(self):
         if self.labwin is None:self.labwin=Comparison(self)
@@ -1283,6 +1366,7 @@ class Terminal(QWidget):
                 self.mstat.setText(('Son ölçüm  '+stamp+'    •    İşlem hızı tahmini') if v else 'Veri kesildi • Yeniden denenecek')
                 self.net.setText('●  PİYASA CANLI' if v else '●  VERİ YOK');self.net.setStyleSheet('color:'+(A if v else R))
                 self.filter();self.updateprice();self.orderdisplay()
+                if self.radarwin:self.radarwin.render()
                 if self.mode.currentIndex()==4:self.paintstrategy()
                 self.breadth.data=self.mov;self.breadth.update()
                 for symbol,q in self.tickers.items():
