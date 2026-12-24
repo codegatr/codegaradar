@@ -7,6 +7,44 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import updater as u
 from terminal import progress
 
+class EntryTests(unittest.TestCase):
+    def rows(self,winners,n=30):
+        return [(f'X{i}USDT',1,0,0,.1,'İzle',0,0,2,
+                 [[0,0,0,0,str(101 if j==4 and i<winners else 100),0,(j+1)*900000-1] for j in range(5)]) for i in range(n)]
+
+    def test_breadth(self):
+        import core as c
+        for n,w,passed in [(29,29,False),(30,17,False),(30,18,True),(31,18,False),(31,19,True)]:
+            self.assertEqual(c.market_gate(self.rows(w,n),4501)[0],passed)
+        self.assertFalse(c.market_gate(self.rows(30),5400)[0])
+        rows=self.rows(30);rows[0]=rows[-1]
+        self.assertFalse(c.market_gate(rows,4501)[0])
+        rows=self.rows(30);rows[1][-1][1][4]='NaN'
+        self.assertFalse(c.market_gate(rows,4501)[0])
+
+    def test_weak_market_blocks_submit(self):
+        import core as c,threading
+        rows=self.rows(17)
+        with patch.object(c.time,'time',return_value=4501),patch.object(c,'make_order') as make,patch.object(c,'signed') as api:
+            self.assertIsNone(c.execute(None,rows[0],threading.Event(),universe=rows))
+            self.assertIsNone(c.execute(None,rows[0],threading.Event()))
+            make.assert_not_called();api.assert_not_called()
+
+    def test_virtual_grid(self):
+        import terminal as t
+        app=t.QApplication.instance() or t.QApplication([])
+        grid=t.table(['Parite','Fiyat'])
+        t.fill(grid,[[('ABC',t.T),'1'],['DEF','2']])
+        grid.selectRow(0)
+        t.fill(grid,[['DEF','3'],['ABC','4']])
+        self.assertEqual(grid.currentIndex().row(),1)
+        self.assertEqual(grid.symbol(1),'ABC')
+        grid.columns(['Durum'])
+        t.fill(grid,[['Test']])
+        self.assertEqual(grid.model().columnCount(),1)
+        self.assertEqual(grid.symbol(0),'Test')
+        grid.close()
+
 class UniverseTests(unittest.TestCase):
     def sample(self,s,price=100,ratio=5,seconds=60):
         return (s,'USDT','Yukarı',price,1,60,ratio,.1,seconds,1000,1)

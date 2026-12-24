@@ -7,9 +7,9 @@ import updater,uuid,re
 from PySide6.QtWidgets import QProgressBar
 import math,sys,time,json,os,queue,threading,webbrowser,traceback
 from pathlib import Path
-from PySide6.QtCore import Qt,QPointF,QRectF,QTimer,QLockFile,QSize
+from PySide6.QtCore import QAbstractTableModel,QModelIndex,Qt,QPointF,QRectF,QTimer,QLockFile,QSize
 from PySide6.QtGui import QConicalGradient,QPainter,QPen,QColor,QFont,QBrush,QLinearGradient,QRadialGradient,QPainterPath,QIcon,QPixmap,QPolygonF
-from PySide6.QtWidgets import (QApplication,QWidget,QFrame,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QLineEdit,QComboBox,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QStackedWidget,QScrollArea,QCheckBox,QMessageBox,QSizePolicy,QToolTip)
+from PySide6.QtWidgets import (QApplication,QWidget,QFrame,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QLineEdit,QComboBox,QTableView,QHeaderView,QAbstractItemView,QStackedWidget,QScrollArea,QCheckBox,QMessageBox,QSizePolicy,QToolTip)
 BG='#080e19';P='#101a29';T='#eff6ff';SUB='#94aac4';LINE='#223248';A='#52efc1';R='#ff748d';G='#ffca74';B='#80b6ff'
 def pen(c,w=1):return QPen(QColor(c),w)
 def fnt(n,b=False):
@@ -36,27 +36,64 @@ def row(l,*args,gap=8):
     return q
 def card(l,stretch=0,pad=14):
     w=QFrame();w.setObjectName('panel');q=box(w,m=pad);l.addWidget(w,stretch);return q
+class Rows(QAbstractTableModel):
+    def __init__(self,headers,parent):
+        super().__init__(parent)
+        self.headers=headers
+        self.rows=[]
+        self.bold=fnt(12,True)
+    def rowCount(self,parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.rows)
+    def columnCount(self,parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.headers)
+    def headerData(self,section,orientation,role=Qt.DisplayRole):
+        if orientation==Qt.Horizontal and role==Qt.DisplayRole and 0<=section<len(self.headers):
+            return self.headers[section]
+    def data(self,index,role=Qt.DisplayRole):
+        i,j=index.row(),index.column()
+        if not index.isValid() or i>=len(self.rows) or j>=len(self.rows[i]):return
+        cell=self.rows[i][j]
+        text,tint=cell if isinstance(cell,tuple) else (cell,T)
+        signal=j==1 and text=='İzle'
+        if role==Qt.DisplayRole:return '●  İzle' if signal else text
+        if role==Qt.ToolTipRole:return text
+        if role==Qt.ForegroundRole:return QColor(tint)
+        if role==Qt.FontRole and j==0:return self.bold
+        if role==Qt.BackgroundRole and signal:return QColor('#12363a')
+    def reset(self,records,headers=None):
+        self.beginResetModel()
+        if headers is not None:self.headers=headers
+        self.rows=records
+        self.endResetModel()
+
+class DataGrid(QTableView):
+    def rowCount(self):return self.model().rowCount()
+    def columns(self,headers):
+        if headers!=self.model().headers:self.model().reset([],headers)
+    def symbol(self,row):return self.model().index(row,0).data()
+
 def table(headers):
-    t=QTableWidget(0,len(headers));t.verticalHeader().hide();t.verticalHeader().setDefaultSectionSize(33)
-    t.setHorizontalHeaderLabels(headers);t.setShowGrid(False);t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    t=DataGrid();t.setModel(Rows(headers,t))
+    t.verticalHeader().hide();t.verticalHeader().setDefaultSectionSize(33)
+    t.setShowGrid(False);t.setEditTriggers(QAbstractItemView.NoEditTriggers)
     t.setSelectionBehavior(QAbstractItemView.SelectRows);t.setSelectionMode(QAbstractItemView.SingleSelection)
     t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);t.horizontalHeader().setDefaultAlignment(Qt.AlignLeft|Qt.AlignVCenter)
+    t.horizontalHeader().setResizeContentsPrecision(32)
     t.setMinimumSize(20,40);t.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
     t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     return t
+
 def fill(t,records):
-    old=t.currentRow();sel=t.item(old,0).text() if old>=0 and t.item(old,0) else None
-    pos=t.verticalScrollBar().value();t.setUpdatesEnabled(False);t.clearSelection();t.setRowCount(len(records))
-    for i,items in enumerate(records):
-        for j,entry in enumerate(items):
-            s,c=entry if isinstance(entry,tuple) else (entry,T)
-            it=QTableWidgetItem(s);it.setForeground(QColor(c));it.setToolTip(s)
-            if not j:it.setFont(fnt(12,True))
-            if j==1 and s=='İzle':
-                it.setText('●  İzle');it.setFont(fnt(12,True));it.setBackground(QColor('#12363a'))
-            t.setItem(i,j,it)
-        if sel and t.item(i,0).text()==sel:t.selectRow(i)
-    t.verticalScrollBar().setValue(pos);t.setUpdatesEnabled(True)
+    if records==t.model().rows:return
+    old=t.currentIndex().row()
+    sel=t.symbol(old) if old>=0 else None
+    pos=t.verticalScrollBar().value()
+    t.model().reset(records)
+    if sel:
+        for i,items in enumerate(records):
+            if (items[0][0] if isinstance(items[0],tuple) else items[0])==sel:
+                t.selectRow(i);break
+    t.verticalScrollBar().setValue(pos)
 
 class Mark(QWidget):
     def __init__(self):super().__init__();self.setFixedSize(44,44)
@@ -254,9 +291,9 @@ QPushButton#stop{color:#ff8797;background:#361f2b;border-color:#683343}
 QPushButton:disabled,QPushButton#main:disabled{background:#1c2b3b;color:#8999ac}
 QLineEdit:focus{border:1px solid #52efc1}
 QComboBox QAbstractItemView{background:#18283e;selection-background-color:#264461}
-QTableWidget{border:0;background:#101a29;selection-background-color:#1c3a46;selection-color:#efffff;outline:0}
-QTableWidget::item{border-bottom:1px solid #1b2a3e;padding:0 3px}
-QTableWidget::item:hover{background:#1b3247}
+QTableView{border:0;background:#101a29;selection-background-color:#1c3a46;selection-color:#efffff;outline:0}
+QTableView::item{border-bottom:1px solid #1b2a3e;padding:0 3px}
+QTableView::item:hover{background:#1b3247}
 QPushButton#main:hover{background:#86ffdc}
 QHeaderView::section{padding:6px 2px;color:#94aac4;background:#142134;border:0;font-weight:600}
 QScrollBar:vertical{background:#122035;width:6px}
@@ -366,7 +403,7 @@ class ProfitReport(QWidget):
         self.curve.update()
         if not self.data:
             for v in self.metrics:v.setText('—')
-            self.tbl.setRowCount(0);self.counts.clear();self.period.setText('Veri alınamadı • Bağlantıyı kontrol edip yenileyin.');self.status.clear();return
+            fill(self.tbl,[]);self.counts.clear();self.period.setText('Veri alınamadı • Bağlantıyı kontrol edip yenileyin.');self.status.clear();return
         end,rows,warnings=self.data
         self.period.setText(self.start_label(end)+'    →    '+pnl.stamp(end)+'    TSİ     •     60 sn arayla yenilenir')
         wins=[r['net'] for r in rows if r['net']>0];losses=[r['net'] for r in rows if r['net']<0]
@@ -645,7 +682,7 @@ class SpotRadar(QWidget):
         self.tbl=table(['Parite','Son fiyat','Kısa %','5 dk %','15 dk %','24 sa %','İşlem/dk','Hız ×','Makas %','Durum'])
         self.tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents)
         self.tbl.setFont(fnt(12));root.addWidget(self.tbl,1)
-        self.tbl.cellDoubleClicked.connect(self.openpair)
+        self.tbl.doubleClicked.connect(self.openpair)
         self.prev=btn('‹  Önceki',lambda:self.turn(-1))
         self.next=btn('Sonraki  ›',lambda:self.turn(1))
         self.page=0;self.count=label('',12,SUB)
@@ -663,9 +700,9 @@ class SpotRadar(QWidget):
     def reset(self,*_):
         self.page=0;self.render();self.tbl.scrollToTop()
     def openpair(self,*_):
-        i=self.tbl.currentRow()
-        if i<0 or not self.tbl.item(i,0):return
-        s=self.tbl.item(i,0).text()
+        i=self.tbl.currentIndex().row()
+        if i<0 or not self.tbl.symbol(i):return
+        s=self.tbl.symbol(i)
         if s not in self.owner.tick or time.time()-self.owner.feed.universe.updated>90:
             self.status.setText('Bu parite için güncel fiyat bekleniyor.');return
         self.owner.choose(s);self.hide();self.owner.reveal()
@@ -774,7 +811,7 @@ class Terminal(QWidget):
         self.market=table(['Parite','Fiyat','24 sa %','Hız ×']);left.addWidget(self.market,6)
         self.market.setToolTip('Hız çarpanı, son ölçümde dakika başına işlem sayısının günlük ortalama hıza oranıdır.')
         self.market.horizontalHeader().setSectionResizeMode(0,QHeaderView.Fixed);self.market.setColumnWidth(0,101)
-        self.market.cellClicked.connect(lambda i,j:self.choose(self.market.item(i,0).text()))
+        self.market.clicked.connect(lambda idx:self.choose(self.market.symbol(idx.row())))
         self.search.textChanged.connect(self.filter)
         self.scope.currentTextChanged.connect(self.filter);self.sort.currentTextChanged.connect(self.filter)
         self.mstat=label('Veri bekleniyor',11,SUB);left.addWidget(self.mstat)
@@ -796,9 +833,12 @@ class Terminal(QWidget):
         self.mode.currentIndexChanged.connect(self.paintstrategy)
         self.scnt=label('—',12,SUB)
         row(st,label('Tarama',17,T,True),self.scnt,None,btn('Karşılaştır',self.compare,'main'),self.mode)
+        self.gate=label('Piyasa filtresi • Veri bekleniyor',12,G,True)
+        self.gate.setToolTip('En az 30 strateji paritesi gerekir. Son dört kapanmış 15 dakika aralığında en az %60 yükseliş katılımı aranır. Yalnızca yeni alımları sınırlar.')
+        st.addWidget(self.gate)
         self.candidates=table(['Parite','Durum','1 sa %','RSI','Hacim ×','Fark %'])
         self.candidates.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents)
-        self.candidates.cellClicked.connect(self.candidate);st.addWidget(self.candidates,1)
+        self.candidates.clicked.connect(lambda idx:self.candidate(idx.row(),idx.column()));st.addWidget(self.candidates,1)
         self.sstat=label('Strateji taranıyor…',11,SUB);st.addWidget(self.sstat)
         self.tabs=[]
         for i,n in enumerate(['İşlem','Ayarlar','API','Emirler']):
@@ -873,7 +913,7 @@ class Terminal(QWidget):
         settings.addWidget(btn('Örnek bildirim göster',self.alerts.preview))
         if self.installed:settings.addWidget(btn('Botu tamamen kapat',self.finish))
         settings.addWidget(label('Strateji kuralları',15,T,True))
-        hint=label('15 dk kapanış > EMA 9 > EMA 21\nRSI 50–70  •  Hacim ≥ 1,5 kat\nSaatlik artış %0–3  •  Giriş makası ≤ %0,15\n\nGörüntü ayarları gerçek emir kurallarını değiştirmez. Hızlanan uygun USDT pariteleri de stratejiye girer. Hız tek başına alım sinyali değildir.',12,SUB)
+        hint=label('En az 30 paritenin %60’ı son bir saatte yükselmeli.\n15 dk kapanış > EMA 9 > EMA 21\nRSI 50–70  •  Hacim ≥ 1,5 kat\nSaatlik artış %0–3  •  Giriş makası ≤ %0,15\n\nGörüntü ayarları gerçek emir kurallarını değiştirmez. Hızlanan uygun USDT pariteleri de stratejiye girer. Hız tek başına alım sinyali değildir.',12,SUB)
         hint.setWordWrap(True);settings.addWidget(hint)
         settings.addWidget(btn('Strateji laboratuvarı',self.compare))
         settings.addWidget(btn('Geçmiş test raporu',lambda:self.file('Strateji.html')))
@@ -1120,12 +1160,12 @@ class Terminal(QWidget):
         self.pulsecount.setText(str(len(data))+' / '+str(len(self.feed.pairs))+' çift')
         if _ and hasattr(self,'switches'):self.preferences()
     def candidate(self,i,j):
-        if self.mode.currentIndex() in (0,1,4):self.choose(self.candidates.item(i,0).text())
+        if self.mode.currentIndex() in (0,1,4):self.choose(self.candidates.symbol(i))
     def paintstrategy(self,*_):
         if not hasattr(self,'candidates'):return
         mode=self.mode.currentIndex();tbl=self.candidates
         if mode==4:
-            tbl.setColumnCount(6);tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents);tbl.setHorizontalHeaderLabels(['Parite','Süre','Fiyat %','İşlem/dk','Hız ×','Makas %'])
+            tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents);tbl.columns(['Parite','Süre','Fiyat %','İşlem/dk','Hız ×','Makas %'])
             rows=[x for x in self.mov if (x[8] or 0)>=40 and x[5] is not None]
             rows.sort(key=lambda x:(abs(x[4])/x[8],x[5]),reverse=True)
             fill(tbl,[[x[0],f'{x[8]:.0f} sn',(pct(x[4]),color(x[4])),f'{x[5]:.0f}',f'{x[6]:.1f}×' if x[6] else '—',f'{x[7]:.3f}' if x[7]!=None else '—'] for x in rows])
@@ -1133,7 +1173,7 @@ class Terminal(QWidget):
             return
         self.sstat.setText('Kapanmış 15 dk mumlar    •    '+self.scanstamp)
         if mode in [2,3]:
-            tbl.setColumnCount(1);tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.Stretch);tbl.setHorizontalHeaderLabels(['Yerel günlük  •  TSİ' if mode==2 else 'Sanal karşılaştırma  •  Gerçek hesap verisi içermez'])
+            tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.Stretch);tbl.columns(['Yerel günlük  •  TSİ' if mode==2 else 'Sanal karşılaştırma  •  Gerçek hesap verisi içermez'])
             lines=[]
             try:
                 if mode==2:
@@ -1147,7 +1187,7 @@ class Terminal(QWidget):
                     lines=[l for l in path.read_text(encoding='utf-8-sig').splitlines() if l]
             except Exception:pass
             fill(tbl,[[l] for l in lines] or [['Henüz kayıt yok']]);return
-        tbl.setColumnCount(6);tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents);tbl.setHorizontalHeaderLabels(['Parite','Durum','1 sa %','RSI','Hacim ×','Makas %'])
+        tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents);tbl.columns(['Parite','Durum','1 sa %','RSI','Hacim ×','Makas %'])
         rows=C.ranked_signals(self.strategy)
         fill(tbl,[[x[0],(x[5],A if x[5]=='İzle' else SUB),(pct(x[6]),color(x[6])),f'{x[7]:.1f}',f'{x[8]:.2f}',f'{x[4]:.3f}'] for x in rows if mode==0 or x[5]=='İzle'])
     def refresh(self):
@@ -1325,7 +1365,8 @@ class Terminal(QWidget):
         self.setWindowTitle(updater.BRAND+' '+updater.CURRENT+'   /   Binance Spot Radar'+('   |   Yalnızca takip' if self.recovering else '')+self.orderhint+'    •    '+self.scanstamp)
     def step(self):
         now=time.monotonic()
-        while not self.bus.empty():
+        deadline=now+.035
+        while not self.bus.empty() and time.monotonic()<deadline:
             kind,v,err=self.bus.get();self.busy.discard(kind);stamp=time.strftime('%H:%M:%S')
             if err==300:self.slow=now+300
             if kind=='replay':
@@ -1454,6 +1495,9 @@ class Terminal(QWidget):
         if now>=self.nextlegacy:
             self.nextlegacy=now+12;self.launch('legacy',C.legacy)
         if now>=self.nextlocal:
+            passed,reason=C.market_gate(self.strategy)
+            self.gate.setText('Piyasa filtresi ≥ %60   •   '+reason)
+            self.gate.setStyleSheet('color:'+(A if passed else G))
             self.nextlocal=now+4;previous=self.order;self.orderread();self.orderdisplay()
             if previous!=self.order:
                 self.nextopen=self.nextsummary=0

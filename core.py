@@ -213,12 +213,40 @@ def make_order(row,amount='7.49'):
 # Serialize version changes with the entire send and local journal commit.
 transition=threading.Lock()
 
-def execute(keys,row,event,amount='7.49'):
+def market_gate(rows,now=None):
+    """Only closed, aligned USDT candles count. Never authorize an order here."""
+    now=time.time() if now is None else now
+    end=int(now//900)*900000-1
+    seen=set()
+    rising=0
+    try:
+        for row in rows:
+            symbol=row[0]
+            bars=row[-1]
+            if not symbol.endswith('USDT') or symbol in seen or len(bars)<5:raise ValueError()
+            closes=[]
+            for i in range(5):
+                bar=bars[-1-i]
+                if bar[6]!=end-i*900000:raise ValueError()
+                price=D(bar[4])
+                if not price.is_finite() or price<=0:raise ValueError()
+                closes.append(price)
+            seen.add(symbol)
+            rising+=int(closes[0]>closes[-1])
+    except (ArithmeticError,ValueError,TypeError,IndexError,KeyError,AttributeError):
+        return False,'Mumlar doğrulanamadı • Alım bekliyor'
+    n=len(seen)
+    if n<30:return False,f'Veri bekleniyor • {n}/30 parite'
+    ok=5*rising>=3*n
+    return ok,f'1 sa yükselen {rising}/{n} (%{100*rising/n:.1f}) • '+('Eşik geçti' if ok else 'Alım bekliyor')
+
+def execute(keys,row,event,amount='7.49',*,universe=()):
     with transition:
         if event.is_set():return
-        return submit(keys,row,event,amount)
+        return submit(keys,row,event,amount,universe=universe)
 
-def submit(keys,row,event,amount):
+def submit(keys,row,event,amount,*,universe=()):
+    if not any(r is row for r in universe) or not market_gate(universe)[0]:return
     if not D('6')<=D(amount)<=D('7.49'):raise ValueError('Bütçe aralık dışı')
     order=make_order(row,amount)
     if not order:return
@@ -227,6 +255,7 @@ def submit(keys,row,event,amount):
     check(keys,amount)
     if event.is_set() or not 0<=time.time()-row[-1][-1][6]/1000<900:return
     require_entry()
+    if not market_gate(universe)[0]:return
     with lock.open('x',encoding='utf8') as f:f.write(json.dumps(order))
     log('Gönderim '+json.dumps(order))
     if event.is_set():
@@ -264,10 +293,15 @@ def trade(keys,event,out,max_orders=2,amount='7.49'):
         last=None
         while count<max_orders and not event.is_set():
             _,rows=scan()
+            passed,reason=market_gate(rows)
+            out.put(('trade','Piyasa filtresi • '+reason))
+            if not passed:
+                if event.wait(60):return
+                continue
             for row in ranked_signals(rows):
                 if event.is_set():return
                 if row[0]==last or row[5]!='İzle':continue
-                active=execute(keys,row,event,amount)
+                active=execute(keys,row,event,amount,universe=rows)
                 if not active:continue
                 count+=1
                 last=active[0]
