@@ -8,6 +8,54 @@ import updater as u
 from terminal import progress
 
 class Tests(unittest.TestCase):
+    def test_alert_queue(self):
+        import terminal as t, queue
+        app=t.QApplication.instance() or t.QApplication([])
+        owner=t.QWidget()
+        owner.cfg={}
+        bus=queue.Queue()
+        send=t.TradeBus(bus).put
+        def order(i,side,status,kind):
+            return dict(orderId=i,side=side,symbol='ABCUSDT',status=status,type=kind,executedQty='123.456',cummulativeQuoteQty='7.01')
+        orders=[order(1,'BUY','FILLED','LIMIT'),order(2,'SELL','PARTIALLY_FILLED','LIMIT_MAKER'),order(3,'SELL','NEW','STOP_LOSS')]
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/'seen.txt'
+            alerts=t.FillAlerts(owner,path)
+            with patch.object(t.C,'signed',side_effect=orders):
+                self.assertEqual(t.C.status(None,('ABCUSDT',[1,2,3]),send),'Açık')
+            self.assertEqual(bus.qsize(),1)
+            kind,buy,_=bus.get()
+            self.assertEqual(kind,'fill')
+            alerts.receive(buy)
+            alerts.receive(buy)
+            self.assertTrue(alerts.popup.isVisible())
+            self.assertFalse(alerts.pending)
+            alerts.receive(order(2,'SELL','FILLED','LIMIT_MAKER'))
+            self.assertEqual(len(alerts.pending),1)
+            owner.cfg['hide']=True
+            alerts.advance()
+            text=' '.join(x.text() for x in alerts.popup.findChildren(t.QLabel))
+            self.assertIn('Satış gerçekleşti',text)
+            self.assertNotIn('123.456',text)
+            alerts.clear()
+            restored=t.FillAlerts(owner,path)
+            restored.receive(buy)
+            self.assertIsNone(restored.popup)
+            owner.cfg['alerts']=False
+            restored.receive(order(4,'BUY','FILLED','LIMIT'))
+            self.assertIsNone(restored.popup)
+
+    def test_spot_report(self):
+        import core as c
+        with patch.object(c,'check',return_value=(c.D('0'),c.D('2'))),patch.object(c,'signed') as api:
+            api.return_value=dict(total=1,rows=[dict(asset='USDT',totalAmount='60',autoSubscribe=True)])
+            msg=c.balance_report(None,'7')
+            self.assertIn('Eksik 7.02',msg)
+            self.assertIn('Otomatik abonelik açık',msg)
+            api.assert_called_once_with(None,'earnUSDT',asset='USDT')
+            api.side_effect=ValueError()
+            self.assertIn('Earn bakiyesi doğrulanamadı',c.balance_report(None,'7'))
+
     def test_progress(self):
         for done,percent,left in [('0',0,'1.2'),('0.30',25,'0.9'),('1.2',100,'0')]:
             p,total,filled,remaining=progress(dict(origQty='1.20',executedQty=done))

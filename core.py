@@ -144,6 +144,7 @@ def signed(keys,path,method='GET',**kw):
     conn=http.client.HTTPSConnection('api.binance.com',timeout=12,context=ssl.create_default_context())
     try:
         route='/sapi/v1/account/apiRestrictions' if path=='permissions' else '/api/v3/'+path
+        if path=='earnUSDT' and method=='GET':route='/sapi/v1/simple-earn/flexible/position'
         conn.request(method,route+('?'+q if method=='GET' else ''),body=q if method=='POST' else None,headers={'X-MBX-APIKEY':keys[0],'Content-Type':'application/x-www-form-urlencoded'})
         res=conn.getresponse()
         data=json.loads(res.read())
@@ -151,7 +152,7 @@ def signed(keys,path,method='GET',**kw):
         return data
     finally:conn.close()
 
-def check(keys,amount=None):
+def check(keys,amount=None,*,details=False):
     rights=signed(keys,'permissions')
     if rights.get('enableWithdrawals') is not False or rights.get('enableAlphaWithdrawals'):
         raise ValueError('API • Çekim izninin kapalı olduğu doğrulanamadı')
@@ -165,8 +166,30 @@ def check(keys,amount=None):
         if D(amount) not in (D('6'),D('6.50'),D('7'),D('7.49')):raise ValueError('API • Geçersiz alım tutarı')
         required=D(amount)+D('0.02')
         if free<required:
-            raise ValueError(f'API • Bakiye yetersiz. Serbest {free:.4f} USDT, gereken {required:.2f} USDT. Alım tutarını düşürün.')
+            raise ValueError(f'API • Bakiye yetersiz. Serbest {free:.4f} USDT, gereken {required:.2f} USDT. Spot kilitlerini ve Earn aboneliğini kontrol edin.')
+    if details:
+        locked=next((D(b['locked']) for b in a['balances'] if b['asset']=='USDT'),D(0))
+        return free,locked
     return free
+
+def balance_report(keys,amount):
+    free,locked=check(keys,details=True)
+    needed=D(amount)+D('0.02')
+    lines=[f'Kontrol başarılı • Spot serbest {free:f} USDT • Kilitli {locked:f} USDT']
+    if free<needed:
+        lines.append(f'İlk alım için {needed:.2f} USDT gerekli. Eksik {needed-free:f} USDT.')
+    else:lines.append(f'İlk alım için gereken {needed:.2f} USDT mevcut.')
+    try:
+        data=signed(keys,'earnUSDT',asset='USDT')
+        rows=data['rows']
+        if len(rows)!=int(data['total']):raise ValueError()
+        rows=[x for x in rows if x['asset']=='USDT']
+        total=sum((D(x['totalAmount']) for x in rows),D(0))
+        lines.append(f'Esnek Earn {total:f} USDT • Spot bakiyesine dahil değil.')
+        if any(x.get('autoSubscribe') is True for x in rows):
+            lines.append('Otomatik abonelik açık. Spot USDT Earn’e taşınabilir.')
+    except Exception:lines.append('Earn bakiyesi doğrulanamadı.')
+    return '\n'.join(lines)
 
 def make_order(row,amount='7.49'):
     s,p,_,_,spread,label,*_=row
@@ -215,12 +238,16 @@ def submit(keys,row,event,amount):
     log(s+' '+str(ids))
     return s,ids
 
-def status(keys,active):
+def status(keys,active,notify=None):
     s,ids=active
     orders=[signed(keys,'order',symbol=s,orderId=i) for i in ids]
     buy=next(x for x in orders if x['side']=='BUY')
     sells=[x for x in orders if x['side']=='SELL']
-    if buy['status']=='EXPIRED' and D(buy['executedQty'])==0:return 'Boş'
+    if notify:
+        for order in [buy,*sells]:
+            if order['status']=='FILLED' and order.get('symbol')==s and order.get('orderId') in ids:
+                notify(('fill',order))
+    if buy['status']=='EXPIRED'  and D(buy['executedQty'])==0:return 'Boş'
     if buy['status']=='FILLED' and len(sells)==2:
         for x in sells:
             if x['status']=='FILLED':return 'Hedef' if x['type']=='LIMIT_MAKER' else 'Stop'
@@ -247,7 +274,7 @@ def trade(keys,event,out,max_orders=2,amount='7.49'):
                 out.put(('trade',last+' gönderildi • Çıkışlar doğrulanıyor'))
                 while True:
                     time.sleep(3)
-                    state=status(keys,active)
+                    state=status(keys,active,out.put)
                     if state!='Açık':break
                     out.put(('trade',last+' • İki satış emri açık • Yeni alım beklemede'))
                     time.sleep(42)

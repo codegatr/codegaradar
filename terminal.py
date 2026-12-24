@@ -451,6 +451,74 @@ class Insights(QWidget):
         self.note.setText('15 dk   •   '+note)
 
 
+class FillAlerts:
+    def __init__(self,owner,path):
+        self.owner=owner
+        self.path=path
+        self.pending=[]
+        self.popup=None
+        self.timer=QTimer(owner)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.advance)
+        try:self.seen=path.read_text('ascii').splitlines()[-256:]
+        except (OSError,UnicodeError):self.seen=[]
+
+    def receive(self,order):
+        if order.get('status')!='FILLED' or order.get('side') not in ('BUY','SELL'):return
+        uid=C.hashlib.sha256(f"{order['symbol']}/{order['orderId']}".encode()).hexdigest()
+        if uid in self.seen:return
+        self.seen=(self.seen+[uid])[-256:]
+        try:
+            tmp=self.path.with_suffix('.tmp')
+            tmp.write_text('\n'.join(self.seen),'ascii')
+            tmp.replace(self.path)
+        except OSError:pass
+        if self.owner.cfg.get('alerts',True):
+            self.pending.append(order)
+            if self.popup is None:self.advance()
+
+    def clear(self):
+        self.pending.clear()
+        self.advance()
+
+    def advance(self):
+        self.timer.stop()
+        if self.popup is not None:
+            self.popup.close()
+            self.popup.deleteLater()
+            self.popup=None
+        if not self.pending:return
+        order=self.pending.pop(0)
+        buy=order['side']=='BUY'
+        accent=A if buy else B
+        title='Alım gerçekleşti' if buy else 'Satış gerçekleşti'
+        if order.get('demo'):title='Örnek bildirim • Gerçek işlem yok'
+        w=self.popup=QFrame(None,Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint|Qt.WindowDoesNotAcceptFocus)
+        w.setAttribute(Qt.WA_ShowWithoutActivating)
+        w.setAttribute(Qt.WA_QuitOnClose,False)
+        w.setObjectName('fillAlert')
+        w.setStyleSheet(f'#fillAlert {{background:{P};border:1px solid {LINE};border-left:4px solid {accent}}}')
+        box=QVBoxLayout(w)
+        box.setContentsMargins(16,10,12,16)
+        row(box,label('CODEGA  /  RADAR',12,accent,True),None,btn('×',self.advance))
+        if order.get('updateTime'):
+            title+='   •   '+time.strftime('%H:%M:%S',time.localtime(order['updateTime']/1000))
+        box.addWidget(label(title,16,T,True))
+        text=order['symbol']
+        if not self.owner.cfg.get('hide'):
+            text+=f"   •   {order['executedQty']} adet   •   {order.get('cummulativeQuoteQty','—')} USDT"
+        box.addWidget(label(text,13,SUB))
+        w.setMinimumWidth(342)
+        w.adjustSize()
+        area=self.owner.screen().availableGeometry()
+        w.move(area.right()-w.width()-18,area.bottom()-w.height()-18)
+        w.show()
+        self.timer.start(8000)
+
+    def preview(self):
+        self.pending.append(dict(demo=True,side='BUY',symbol='BTCUSDT',executedQty='0.001',cummulativeQuoteQty='50'))
+        if self.popup is None:self.advance()
+
 class Terminal(QWidget):
     def __init__(self):
         super().__init__();self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground);self.setWindowTitle(updater.BRAND+' '+updater.CURRENT);self.resize(1550,890);self.setMinimumSize(1120,680)
@@ -586,9 +654,11 @@ class Terminal(QWidget):
         self.cadence=combo(['60','120','300'],self.cfg.get('cadence','60'))
         row(settings,label('Piyasa • sn',13,SUB),None,self.interval)
         row(settings,label('Strateji ekranı • sn',13,SUB),None,self.cadence)
+        self.alerts=FillAlerts(self,C.folder/'bildirimler.txt')
         self.switches={}
-        for key,txt,d in [('ema','EMA çizgileri',True),('volume','Hacim sütunları',True),('beep','Yeni strateji sinyalinde ses',False),('hide','Tutarları gizle',False)]:
+        for key,txt,d in [('ema','EMA çizgileri',True),('volume','Hacim sütunları',True),('beep','Yeni strateji sinyalinde ses',False),('alerts','Alım ve satış bildirimleri',True),('hide','Tutarları gizle',False)]:
             c=QCheckBox(txt);c.setChecked(self.cfg.get(key,d));settings.addWidget(c);self.switches[key]=c;c.toggled.connect(self.preferences)
+        settings.addWidget(btn('Örnek bildirim göster',self.alerts.preview))
         settings.addWidget(label('Strateji kuralları',15,T,True))
         hint=label('15 dk kapanış > EMA 9 > EMA 21\nRSI 50–70  •  Hacim ≥ 1,5 kat\nSaatlik artış %0–3  •  Giriş makası ≤ %0,15\n\nGörüntü ayarları gerçek emir kurallarını değiştirmez. Hızlanan uygun USDT pariteleri de stratejiye girer. Hız tek başına alım sinyali değildir.',12,SUB)
         hint.setWordWrap(True);settings.addWidget(hint)
@@ -723,6 +793,7 @@ class Terminal(QWidget):
             try:self.settings.write_text(json.dumps(self.cfg,ensure_ascii=False),encoding='utf8')
             except OSError:self.foot.setText('Ayarlar kaydedilemedi.')
         if opts['hide']:self.teststatus.clear()
+        if opts['hide'] or not opts['alerts']:self.alerts.clear()
         self.orderdisplay()
         self.render_summary()
         self.paintorders()
@@ -888,15 +959,16 @@ class Terminal(QWidget):
             self.reset_summary();self.key.clear();self.secret.clear();self.again();self.keystatus.setText('Kayıt yok');self.guard()
     def probe(self):
         if self.trading or self.testmode:return
+        amount=self.amount.currentText()
         key=self.key.text();secret=self.secret.text();save=self.savekey.isChecked();self.testbtn.setEnabled(False)
         self.teststatus.setText('Bağlantı kontrol ediliyor…')
         self.key.setEnabled(False);self.secret.setEnabled(False)
         def run():
             try:
                 keys=C.read_pair([key,secret]) if key or secret else C.load_keys(C.vault)
-                free=C.check(keys)
+                report=C.balance_report(keys,amount)
                 if save and key:C.store_keys(C.vault,keys)
-                return 'Kontrol başarılı' if self.cfg.get('hide') else f'Kontrol başarılı • {free:.2f} USDT serbest'
+                return report
             except Exception as e:return friendly(e)
         self.launch('probe',run)
     def restore(self):
@@ -1047,14 +1119,18 @@ class Terminal(QWidget):
                 self.paintorders()
             elif kind=='legacy':
                 self.old=True if err else v;self.guard()
+            elif kind=='fill':
+                try:self.alerts.receive(v)
+                except Exception:self.foot.setText('İşlem bildirimi gösterilemedi.')
             elif kind=='probe':
+                if v and v.startswith('Kontrol başarılı') and self.cfg.get('hide'):v='Kontrol başarılı • Tutarlar gizli'
                 self.key.setEnabled(True);self.secret.setEnabled(True);self.testbtn.setEnabled(True);self.teststatus.setText(v or 'Bağlantı hatası')
                 if v and v.startswith('Kontrol başarılı') and self.savekey.isChecked():self.reset_summary();self.key.clear();self.secret.clear()
                 self.keystatus.setText('Şifreli kayıt bulundu' if C.vault.exists() else 'Kayıt bulunamadı');self.again();self.guard()
             elif kind=='retrywatch':
                 self.recheck=now+60
             elif kind=='tradeerror':
-                self.lastfailure='Bakiye yetersiz. Alım tutarını düşürün.' if self.cfg.get('hide') and 'Bakiye yetersiz' in v else v
+                self.lastfailure='Bakiye yetersiz. Spot kilitlerini ve Earn aboneliğini kontrol edin.' if self.cfg.get('hide') and 'Bakiye yetersiz' in v else v
                 self.notice.setText(self.lastfailure);self.foot.setText(self.lastfailure)
             elif kind=='trade':
                 if 'gönderildi' in v:self.nextopen=0
@@ -1108,11 +1184,12 @@ class Terminal(QWidget):
         if self.child and not self.retiring:e.ignore();return
         if self.trading and not self.retiring and QMessageBox.question(self,'Oturum açık','Yeni alımlar ve takip duracak. Borsadaki emirler kalacak. Kapatılsın mı?')!=QMessageBox.Yes:
             e.ignore();return
-        self.stop.set();e.accept()
+        self.alerts.clear();self.stop.set();e.accept()
 
 class TradeBus:
     def __init__(self,b):self.b=b
     def put(self,data):
+        if data[0]=='fill':self.b.put(('fill',data[1],0));return
         if data[0]!='done':self.b.put(('tradeerror' if data[0]=='error' else 'trade',data[1],0))
 def friendly(e):
     if type(e)==ValueError and str(e).startswith(('Binance hata','Spot işlem','API ','Secret Key','İki alan','Çıkış','Önceki','Emir ')):return str(e)
@@ -1139,7 +1216,7 @@ def preflight():
 def resume(keys,bus,stop):
     raw,sym,ids=identify(keys)
     while not stop.is_set():
-        state=C.status(keys,(sym,ids))
+        state=C.status(keys,(sym,ids),TradeBus(bus).put)
         if state=='Açık':
             bus.put(('trade',sym+' • İki satış açık. Yalnızca takip.',0))
             if stop.wait(45):return
