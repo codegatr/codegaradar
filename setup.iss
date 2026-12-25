@@ -1,6 +1,6 @@
 ﻿#define AppName "CODEGA RADAR - BOT"
 #ifndef Version
-#define Version "4.8.0"
+#define Version "4.9.0"
 #endif
 #define Program "CODEGA-RADAR-BOT-" + Version + ".exe"
 #ifndef Payload
@@ -73,11 +73,13 @@ Name: "desktopicon"; Description: "Masaüstüne CODEGA RADAR - BOT kısayolu ekl
 Name: "report"; Description: "Başlat menüsüne 24 saatlik kâr ve zarar raporunu ekle"
 
 [Files]
+Source: "{#Payload}\Dogrulama.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\{#Program}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\Kilavuz.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "codega.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
+Name: "{group}\Sanal Strateji Raporu"; Filename: "{app}\Dogrulama.html"
 Name: "{group}\Spot Cüzdan"; Filename: "{app}\{#Program}"; Parameters: "--wallet"; WorkingDir: "{app}"; IconFilename: "{app}\codega.ico"
 Name: "{group}\{#AppName}"; Filename: "{app}\{#Program}"; WorkingDir: "{app}"; IconFilename: "{app}\codega.ico"
 Name: "{group}\24 Saatlik Kâr ve Zarar"; Filename: "{app}\{#Program}"; Parameters: "--report"; WorkingDir: "{app}"; IconFilename: "{app}\codega.ico"; Tasks: report

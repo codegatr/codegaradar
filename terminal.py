@@ -827,7 +827,7 @@ class Comparison(QWidget):
         self.extra.setWordWrap(True);panel.addWidget(self.extra)
         self.bursts=label('',12,G);self.bursts.setWordWrap(True);panel.addWidget(self.bursts)
         for msg in ('30 USDT / hesap   •   İki pozisyonda 7’şer USDT   •   Hızlı hedef net %0,10   •   Stop −%2   •   Her yönde %0,10 ücret ve %0,05 kayma.',
-                    'Dinamik model, hedef görüldükten sonra zirveden %0,4 geri çekilmede veya üst üste iki düşüşte çıkar. Fiyatlar örneklenir.'):
+                    'Dinamik model, hedef görüldükten sonra zirveden %0,4 geri çekilmede veya üst üste iki düşüşte çıkar. Maliyet sütunları yalnız kapananlar içindir.'):
             tip=label(msg,12,SUB);tip.setWordWrap(True);panel.addWidget(tip)
         row(root,label('Sanal işlem günlüğü',16,T,True),None,label('TSİ   /   USDT   •   Son 250 hareket',12,SUB))
         self.log=table(['Tarih ve saat','Strateji','Hareket','Parite','Fiyat','RSI','Hacim ×','Net K/Z'])
@@ -893,7 +893,7 @@ class Comparison(QWidget):
         fresh=trial.last and 0<=now-trial.last<=60000
         period=(pnl.stamp(trial.started)+'   →   '+pnl.stamp(trial.last)) if trial.started else 'Fiyat bekleniyor'
         self.range.setText(trial.error or f'{period}   •   {trial.seen} sinyal   •   '+('Piyasa örnekleri güncel' if fresh else 'Yeni ölçüm bekleniyor'))
-        self.stats.columns(['Model','Açık pariteler','Nakit','Kapanan','Kazanan','Net K/Z','Açık ≈','Toplam ≈','Düşüş','Ücret'])
+        self.stats.columns(['Model','Açık pariteler','Nakit','Kapanan','Kazanan','Net K/Z','Açık ≈','Toplam ≈','Düşüş','Komisyon','Makas','Kayma'])
         for j in (0,1):self.stats.horizontalHeader().setSectionResizeMode(j,QHeaderView.ResizeToContents)
         self.log.columns(['TSİ','Model','Parite','Hareket','Sıra','Fiyat','Artış %','Hız ×','Net K/Z'])
         def money(v):return '—' if v is None else (f'{v:+.4f}',color(v))
@@ -901,18 +901,24 @@ class Comparison(QWidget):
         totals=[]
         for (name,*_),a in zip(opportunity.MODES,trial.books):
             snap=opportunity.snapshot(a,now)
+            if len(totals) in trial.paused:
+                snap.update(mark=None,total=None)
             totals.append(snap['total'])
             lines.append([name,' / '.join(a['pos']) or '—',f"{snap['cash']:.2f}",str(a['closed']),str(a['wins']),
                 money(a['net']) if a['closed'] else '—',money(snap['mark']) if a['pos'] else '—',
-                money(snap['total']) if a['closed'] or a['pos'] else '—',f"%{a['dd']:.2f}",f"{a['fees']:.4f}"])
+                money(snap['total']) if a['closed'] or a['pos'] else '—',f"%{a['dd']:.2f}",f"{a['closed_fees']:.4f}",
+                f"{a['spread_cost']:.4f}",f"{a['slippage']:.4f}"])
         fill(self.stats,lines)
         def diff(i,j):
+            if i in trial.paused or j in trial.paused:return '—'
             return '—' if totals[i] is None or totals[j] is None else f'{totals[i]-totals[j]:+.4f}'
         if any(a['closed'] for a in trial.books):
             self.edge.setText(f'Çift − tek 7   {diff(1,0)} USDT    •    Çift − tek 14   {diff(1,2)} USDT    •    Dinamik − çift   {diff(3,1)} USDT')
         else:self.edge.setText('İlk kapanış bekleniyor. İlk dört sanal hesap aynı sinyalleri izliyor.')
         a=trial.books[1]
-        self.extra.setText(f"Çift • 7   /   İkinci sırada açılanlar   •   {a['secondary_count']} kapanış   •   {a['secondary_wins']} kazanç   •   Net {a['secondary']:+.4f} USDT")
+        self.extra.setText(f"Tek yer doluyken çiftte kapanan {a['matched']}   •   Kaçan +{a['missed']:.4f}   /   Önlenen zarar {a['avoided']:.4f} USDT   •   Dinamikte geri verilen kâr {trial.books[3]['giveback']:.4f}")
+        if trial.paused or (not fresh and any(a['pos'] for a in trial.books)):
+            self.edge.setText('Fiyat eksik veya eski   •   Etkilenen sanal hesaplar yeni giriş için güncel fiyat bekliyor.')
         pending=[f'{s} +%{move:.2f} ({speed:.1f}×)' for s,ts,_,move,speed in trial.pending[:3] if 0<=now-ts<=60000]
         self.bursts.setText('Yeni sinyaller   •   '+'   /   '.join(pending) if pending else 'USDT   •   40–85 sn içinde ≥ %0,30 artış, ≥ 30 işlem, ≥ 3× hız ve ≤ %0,15 makas aranıyor.')
         fill(self.log,[[pnl.stamp(ts)[:5]+' '+pnl.stamp(ts)[-8:],name,s,reason,'2' if second else '1',fmt(price),f'{move:+.2f}',f'{speed:.1f}',money(net)]
@@ -1169,7 +1175,7 @@ class Terminal(QWidget):
         self.old=C.legacy();self.trading=False;self.recovering=False;self.stop=threading.Event();self.workid=0;self.selected='BTCUSDT'
         self.order={};self.selwatch=set(self.cfg.get('stars',[]));self.testmode='--test' in sys.argv
         self.lab=lab.Lab(None if self.testmode else C.folder/'sanal-v4.json')
-        self.opportunities=opportunity.Opportunities(None if self.testmode else C.folder/'firsat-v1.json')
+        self.opportunities=opportunity.Opportunities(None if self.testmode else C.folder/'firsat-v2.json')
         self.quicklab=lab.Quick(None if self.testmode else C.folder/'cikis-v1.json')
         self.matched=lab.Matched(None if self.testmode else C.folder/'filtre-v1.json')
         self.labwin=None;self.replay=None;self.labcount=0

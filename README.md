@@ -2,9 +2,15 @@
 
 Windows için Binance Spot terminali. Piyasa taraması ve mum grafikleri anahtarsız çalışır. Gerçek emir gönderebilir. Kâr garantisi yoktur. İşlem tutarının tamamı kaybedilebilir.
 
+## 4.9.0 • Sanal strateji denetimi
+
+Başlat menüsünde CODEGA RADAR - BOT → Sanal Strateji Raporu. Kurulumla gelen çevrimdışı rapor, 2025 ilk çeyreğinde sekiz paritede yapılan ayrı geçmiş testi gösterir. Gerçek hesap getirisi içermez. Filtre üç dönemin üçünde de zarar etti. Gerçek emir kararlarına eklenmedi.
+
+Fırsat radarında komisyon, makas ve kayma yalnızca kapanan sanal işlemlere aittir. Net K/Z bu masrafları zaten içerir. Tek yer doluyken çift modelin alabildiği işlemlerde kaçan kâr ve önlenen zarar ayrı gösterilir. Eksik veya gecikmiş açık pozisyon fiyatı o sanal hesabın yeni girişini bekletir. Bozuk sanal kaydın üzerine yazılmaz. Önceki firsat-v1.json dosyası korunur ve yeni defter ayrı başlar.
+
 ## Fırsat radarı
 
-Tarama → Karşılaştır → Fırsat radarı. Ana panelin piyasa örneklerini kullanır. Ek bağlantı açmaz, borsa hesabına veya emir gönderen fonksiyonlara erişmez. Ekran kapalı olsa da uygulama çalıştığı sürece hesaplar izlenir. Sonuçlar bu bilgisayarda firsat-v1.json dosyasına yazılır. Program kapalıyken oluşan hareketler geri doldurulmaz.
+Tarama → Karşılaştır → Fırsat radarı. Ana panelin piyasa örneklerini kullanır. Ek bağlantı açmaz, borsa hesabına veya emir gönderen fonksiyonlara erişmez. Ekran kapalı olsa da uygulama çalıştığı sürece hesaplar izlenir. Sonuçlar bu bilgisayarda firsat-v2.json dosyasına yazılır. Program kapalıyken oluşan hareketler geri doldurulmaz.
 
 Her hesap 30 sanal USDT ile başlar. Tek • 7 tek pozisyonda 7 USDT, Çift • 7 iki ayrı paritede 7’şer USDT ve Tek • 14 tek pozisyonda 14 USDT kullanır. Çift • dinamik iki ayrı paritede 7’şer USDT ile çalışır. Emir beklerken satırı, yerel plandaki parite için güncel açık satış stopu gözlenirken başka bir paritede tek 7 USDT sanal giriş dener. Hem sinyal anında hem bir sonraki örnekte aynı paritede açık satış stopu görülmelidir. Bu satır kendi sanal çıkışını takip eder. Mevcut gerçek işlemin kârını içermez.
 

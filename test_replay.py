@@ -1,0 +1,218 @@
+import unittest
+import replay
+import paper_filter as pf
+import opportunity as op
+
+
+class LedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.sim = op.Opportunities()
+
+    def tick(self,t,prices,signals=()):
+        rows = [(s,'USDT','Yukarı',prices[s],.5,60,4,.1,50) for s in signals]
+        quotes = {s:(t,p*.9995,p*1.0005) for s,p in prices.items()}
+        self.sim.pulse(rows,quotes,t)
+
+    def opened(self):
+        self.tick(100000,{'A':10},'A')
+        self.tick(115000,{'A':10,'B':20},'B')
+
+    def test_missing_quote_freezes_second_entry(self):
+        self.opened()
+        self.tick(130000,{'B':20})
+        self.assertEqual(set(self.sim.books[1]['pos']),{'A'})
+        self.assertIn(1,self.sim.paused)
+        self.tick(145000,{'A':9})
+        self.assertFalse(self.sim.books[1]['pos'])
+        self.assertNotIn(1,self.sim.paused)
+
+    def test_missing_quotes_expire_pending(self):
+        self.tick(100000,{'A':10},'A')
+        self.sim.pulse([],{},110000)
+        self.tick(120000,{'A':10})
+        self.assertFalse(self.sim.events)
+
+    def test_bad_ledger_preserved(self):
+        import tempfile, json
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'paper.json'
+            self.sim=op.Opportunities(path)
+            self.opened()
+            clean=json.loads(path.read_text('utf8'))
+            for key in ('net','fees'):
+                data=json.loads(json.dumps(clean))
+                data['books'][0][key]+=1
+                bad=json.dumps(data)
+                path.write_text(bad,'utf8')
+                recovered=op.Opportunities(path)
+                recovered.save()
+                self.assertTrue(recovered.error)
+                self.assertEqual(path.read_text('utf8'),bad)
+            clean['events'][0][-1]='bad'
+            with self.assertRaises(TypeError):
+                op.assert_valid(clean)
+
+    def test_no_slot_reuse_in_same_batch(self):
+        self.opened()
+        self.tick(130000,{'A':11,'B':20})
+        self.assertFalse(self.sim.books[0]['pos'])
+        self.assertTrue(self.sim.books[1]['pos']['B']['blocked'])
+        self.tick(145000,{'B':18})
+        a = self.sim.books[1]
+        self.assertEqual(a['matched'],1)
+        self.assertAlmostEqual(a['avoided'],self.sim.books[0]['net']-a['net'])
+        self.assertEqual(a['missed'],0)
+
+    def test_matched_winner(self):
+        self.opened()
+        self.tick(130000,{'A':10,'B':20})
+        self.tick(145000,{'B':21})
+        a = self.sim.books[1]
+        self.assertGreater(a['missed'],0)
+        self.assertAlmostEqual(a['missed'],a['net'])
+        self.assertGreater(a['fees'],a['closed_fees'])
+
+    def test_stop_lock_not_a_missed_slot(self):
+        self.opened()
+        self.sim.books[0]['stops'] = [90000,95000]
+        self.tick(130000,{'A':10,'B':20})
+        self.assertFalse(self.sim.books[1]['pos']['B']['blocked'])
+
+    def test_gap_costs_without_signals(self):
+        self.opened()
+        self.tick(130000,{'A':9})
+        a = self.sim.books[0]
+        qty = 7/(10*1.0005*1.0005)
+        self.assertAlmostEqual(a['gross'],-qty)
+        self.assertAlmostEqual(a['net'],9*.9995*.9995*.999*qty-7.007)
+        self.assertAlmostEqual(a['net'],a['gross']-a['spread_cost']-a['slippage']-a['closed_fees'])
+
+    def test_gap_breaks_down_sequence(self):
+        self.opened()
+        self.tick(130000,{'A':10.2})
+        self.tick(145000,{'A':10.19})
+        self.tick(300000,{'A':10.18})
+        self.assertEqual(self.sim.books[3]['pos']['A']['down'],0)
+        self.tick(315000,{'A':10.1})
+        self.assertGreater(self.sim.books[3]['giveback'],0)
+
+    def test_collision_stop_first(self):
+        self.opened()
+        a = self.sim.books[0]
+        self.sim.exit(0,a,'A',140000,10,9,12,10)
+        self.assertLess(a['net'],0)
+        self.assertEqual(a['giveback'],0)
+
+    def test_open_precedes_low(self):
+        self.opened()
+        a = self.sim.books[0]
+        self.sim.exit(0,a,'A',140000,10,9,12,11)
+        self.assertGreater(a['net'],0)
+
+    def test_no_expired_signal(self):
+        self.tick(100000,{'A':10},'A')
+        self.sim.pulse([],{'A':(185000,10,10)},200000)
+        self.assertFalse(self.sim.events)
+
+    def test_bad_quote(self):
+        for q in [(),(1,0,1),(1,1,float('nan')),(1,2,1),(1,1,'2')]:
+            self.assertFalse(op.valid(q,1))
+
+
+class ReplayTests(unittest.TestCase):
+    def setUp(self):
+        self.bars = [[j*replay.BAR,10,11,9,10,1,(j+1)*replay.BAR-1,1,20]
+                     for j in range(3000)]
+        self.data = {'AUSDT':self.bars}
+
+    def test_bad_data(self):
+        replay.validate(self.data)
+        for i,v in [(0,0),(1,float('nan')),(2,8),(6,0),(8,-1)]:
+            old = self.bars[30][i]
+            self.bars[30][i] = v
+            with self.assertRaises(ValueError):
+                replay.validate(self.data)
+            self.bars[30][i] = old
+
+    def test_prefix_invariance_and_stress(self):
+        self.bars[119][4] = self.bars[120][1] = 10.1
+        self.bars[119][8] = 60
+        signals = replay.candidates(self.data,120)
+        self.assertEqual(len(signals),1)
+        rows = replay.replay(self.data,(120,121))
+        self.assertEqual(rows[0]['closed'],1)
+        self.assertGreater(rows[0]['total'],replay.replay(self.data,(120,121),.001)[0]['total'])
+        self.bars[121][4] = 11
+        self.assertEqual(replay.replay(self.data,(120,121)),rows)
+        self.bars[120][4] = 9
+        self.assertEqual(replay.candidates(self.data,120),signals)
+
+    def test_delayed_entry(self):
+        self.bars[119][4] = self.bars[121][1] = 10.1
+        self.bars[119][8] = 60
+        self.assertEqual(replay.replay(self.data,(120,121),delay=1)[0]['closed'],0)
+        self.assertEqual(replay.replay(self.data,(120,122),delay=1)[0]['closed'],1)
+        self.bars[121][1] = 11
+        self.assertEqual(replay.replay(self.data,(120,122),delay=1)[0]['closed'],0)
+
+    def test_cash_baseline(self):
+        rows = [dict(total=x,model=str(x)) for x in (-1,0)]
+        self.assertEqual(replay.select(rows),'Nakit')
+        self.assertEqual(replay.select(rows+[dict(total=1,model='A')]),'A')
+
+
+    def test_hurdle_includes_all_costs(self):
+        buy = 1.0005*1.0005*1.001
+        sale = (1+replay.hurdle(.0005)/100)*.9995*.9995*.999
+        self.assertAlmostEqual(sale/buy,1.001)
+
+    def test_cost_and_fade(self):
+        b = self.bars[119]
+        b[4] = 10.5
+        signal = ('AUSDT',b[6],10.5,.4,4)
+        self.assertEqual(replay.screen(signal,b,.0005),'cost')
+        signal = (*signal[:3],1,4)
+        self.assertEqual(replay.screen(signal,b,.0005),'keep')
+        b[2] = 12
+        self.assertEqual(replay.screen(signal,b,.0005),'fade')
+        with self.assertRaises(ValueError):
+            replay.screen(signal,self.bars[120],.0005)
+
+    def test_delayed_filter_uses_old_bar(self):
+        self.bars[119][4] = self.bars[121][1] = 10.5
+        self.bars[119][8] = 60
+        row = replay.replay(self.data,(120,122),delay=1,filtered=True)[3]
+        self.assertEqual((row['keep'],row['closed']),(1,1))
+        self.bars[120][2] = 150
+        self.assertEqual(replay.replay(self.data,(120,122),delay=1,filtered=True)[3],row)
+
+    def test_forward_rejects_prior_history(self):
+        import tempfile, gzip, json
+        with tempfile.TemporaryDirectory() as folder:
+            path = folder+'/archive.gz'
+            with gzip.open(path,'wt') as f:
+                json.dump(self.data,f)
+            with self.assertRaises(ValueError):
+                list(pf.experiment([path],forward=True))
+
+    def test_paired_report_and_drag(self):
+        self.bars[119][4] = self.bars[120][1] = 10.5
+        self.bars[119][8] = 60
+        rows = [('day',*x) for x in pf.compare(self.data,(120,122))]
+        self.assertIn('Kaymanın tek başına',pf.report(rows,False))
+        a = rows[0][3]
+        self.assertEqual(a['closed'],1)
+        qty = 7/(10.5*1.0005**2)
+        bid = 10.5*1.0005**2*.98
+        stressed = qty*(bid*.999*.999-10.5*1.0005*1.001*1.001)
+        self.assertAlmostEqual(a['net']-pf.fixed_drag(a),stressed)
+
+
+    def test_cache_equals_independent_runs(self):
+        self.bars[119][4] = self.bars[120][1] = 10.5
+        self.bars[119][8] = 60
+        for (title,slip,delay),(name,b,t) in zip(pf.SCENARIOS,pf.compare(self.data,(120,150))):
+            self.assertEqual(title,name)
+            for filtered,actual in [(False,b),(True,t)]:
+                self.assertEqual(replay.replay(self.data,(120,150),slip,delay=delay,filtered=filtered)[3],actual)

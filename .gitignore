@@ -21,3 +21,7 @@
 !/universe.py
 !/wallet.py
 !/opportunity.py
+!/replay.py
+!/test_replay.py
+!/PAPER.md
+!/paper_filter.py
