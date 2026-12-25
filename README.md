@@ -2,6 +2,14 @@
 
 Windows için Binance Spot terminali. Piyasa taraması ve mum grafikleri anahtarsız çalışır. Gerçek emir gönderebilir. Kâr garantisi yoktur. İşlem tutarının tamamı kaybedilebilir.
 
+## 4.14.0 • Yeni alımdan önce net nakit kontrolü
+
+Standart veya sürekli oturumda hedef satış tamamlandığında, otomatik devam için kalan alım hakkı varsa bot önce ilgili emir grubunu ve iki emrin gerçekleşmelerini denetler. Ücretler dahil satıştan dönen USDT, harcanan toplam USDT'nin en az 1,001 katı olmalıdır. Kalan küçük coin bakiyesi nakit kazanca eklenmez. Gerçekleşme fiyatı kaymayı zaten içerir.
+
+- Alış ve satış için birer salt okunur [Binance Spot işlem geçmişi](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints) sorgusu yapılır. Kimlik, yön, gerçekleşen miktar ve tutarlar karşılaştırılır.
+- USDT ve işlem gören coin cinsinden ücretler desteklenir. BNB gibi üçüncü varlık ücretleri, eksik veya çelişen kayıtlar, bağlantı hatası ya da eşik altı sonuç oturumu sonlandırır. Daha sonra elle başlatılan yeni oturum ayrı değerlendirilir.
+- Bu denetim ilk alıma, açık pozisyonlara, satış emirlerine veya yalnızca takibe müdahale etmez. Stop ve diğer risk kontrolleri korunur. Kontrol tüm portföyün kârını göstermez ve bir sonraki işlemde kaybı önleyemez.
+
 ## 4.13.0 • Tekrarlanan sinyaller ve veri güncelliği
 
 - Sürekli oturumda bir parite için emir gönderilmişse aynı veya daha eski 15 dakikalık mumla aynı pariteye yeniden emir gönderilmez. Arada başka pariteye geçilse bile bu kural geçerlidir. Hiç dolmayan gönderimler de sayılır. Yeni adaylar taranmaya devam eder. Kayıt yalnızca mevcut oturum boyunca tutulur. Standart mod değişmez.
@@ -133,7 +141,7 @@ Ayarlar bölümünde **Alım ve satış bildirimleri** varsayılan olarak açık
 
 ## Kullanım
 
-[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.13.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
+[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.14.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
 
 - **Emirler → Tüm açık emirler** tüm Spot paritelerindeki emirleri gösterir. Açık emirler her sekmede 15 saniyede bir sorgulanır. Sayaca tıklayarak listeyi açabilirsiniz. Parite geçmişi açıkken 30 saniyede bir yenilenir. Başlıktaki emir sayısının yanında sorgu saati vardır.
 - **Seçili parite geçmişi** grafikteki paritenin son 50 emrini listeler. Dolan, kalan, yüzde, durum ve tetik fiyatını kontrol edin. İptal edilmiş emrin dolmayan kısmı açık emir değildir. Aynı gruptaki bağlı satışlar tek pozisyona ait olabilir.
@@ -158,7 +166,7 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.13.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.14.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
  
 ## Hızlı hareketler
 

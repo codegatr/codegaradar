@@ -156,6 +156,7 @@ class SessionView:
         self.deadline=0
         if failed:self.note='Doğrulama veya işlem hatası • Yeni alım kapalı'
         elif stopped:self.note='Kullanıcı durdurdu • Yeni alım kapalı'
+        elif self.stage=='blocked':self.note='Oturum bitti • '+self.note
         elif self.stage=='Stop':self.note='Stop gerçekleşti • Oturum kapandı'
         elif self.mode=='Yalnızca takip':self.note='Takip tamamlandı • Yeni alım için oturum başlatın'
         elif self.stage=='Hedef':self.note='Alım sınırına ulaşıldı • Oturum tamamlandı'

@@ -321,7 +321,61 @@ def confirmed_target(symbol,ids,orders):
     return not expected
 
 
-def status(keys,active,notify=None,*,strict=False):
+def rotation_cash(symbol,ids,orders,by_order):
+    # Cash returned vs full spend. Leftover base units have zero liquidation credit.
+    if not symbol.endswith('USDT') or not confirmed_target(symbol,ids,orders):
+        raise ValueError('Ungrouped exits')
+    zero=D('0')
+    spent=received=inventory=zero
+    seen=set()
+    for order in sorted(orders,key=lambda x:x['side']!='BUY'):
+        if order['status']!='FILLED':continue
+        buying=order['side']=='BUY'
+        oid=order['orderId']
+        qty=value=zero
+        fills=by_order[oid]
+        if not isinstance(fills,list) or not fills:raise ValueError('Missing fills')
+        for f in fills:
+            if (f['symbol']!=symbol or f['orderId']!=oid or f['orderListId']!=order['orderListId']
+                or f['isBuyer'] is not buying or type(f['id'])!=int or f['id'] in seen):
+                raise ValueError('Unmatched fill')
+            seen.add(f['id'])
+            units,cash,fee=(D(str(f[k])) for k in ('qty','quoteQty','commission'))
+            if not all(n.is_finite() for n in (units,cash,fee)) or min(units,cash)<=0 or fee<0:
+                raise ValueError('Invalid fill')
+            asset=f['commissionAsset']
+            if fee and asset not in (symbol[:-4],'USDT'):raise ValueError('Unpriced fee')
+            base_fee=fee if asset==symbol[:-4] else zero
+            quote_fee=fee-base_fee
+            qty+=units
+            value+=cash
+            if buying:
+                spent+=cash+quote_fee
+                inventory+=units-base_fee
+            else:
+                received+=cash-quote_fee
+                inventory-=units+base_fee
+            if inventory<0:raise ValueError('Sale exceeds inventory')
+        if qty!=D(order['executedQty']) or value!=D(order['cummulativeQuoteQty']):
+            raise ValueError('Incomplete fills')
+    return spent,received
+
+
+def rotation_guard(keys,active,orders):
+    symbol,ids=active
+    try:
+        if not confirmed_target(symbol,ids,orders):raise ValueError()
+        fills={o['orderId']:signed(keys,'myTrades',symbol=symbol,orderId=o['orderId'],limit=1000)
+               for o in orders if o['status']=='FILLED'}
+        spent,received=rotation_cash(symbol,ids,orders,fills)
+        if received<spent*D('1.001'):
+            return 'Net nakit artışı %0,10 altında • Yeni alım durdu'
+    except Exception:
+        return 'Gerçekleşmeler veya komisyon doğrulanamadı • Yeni alım durdu'
+    return ''
+
+
+def status(keys,active,notify=None,*,strict=False,receipt=None):
     s,ids=active
     orders=[signed(keys,'order',symbol=s,orderId=i) for i in ids]
     buy=next(x for x in orders if x['side']=='BUY')
@@ -343,6 +397,7 @@ def status(keys,active,notify=None,*,strict=False):
                 if x['type']!='LIMIT_MAKER':return 'Stop'
                 if strict and not confirmed_target(s,ids,orders):
                     raise ValueError('Çıkış grubu doğrulanamadı. Yeni alım durdu.')
+                if receipt is not None:receipt.extend(orders)
                 return 'Hedef'
         if all(x['status'] in ('NEW','PARTIALLY_FILLED') for x in sells):return 'Açık'
     raise ValueError('Çıkış emirlerini hemen kontrol edin')
@@ -399,11 +454,12 @@ def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=Fal
                 out.put(('trade',last+' gönderildi • Çıkışlar doğrulanıyor'))
                 while True:
                     time.sleep(3)
-                    state=status(keys,active,out.put,strict=continuous)
+                    receipt=[]
+                    state=status(keys,active,out.put,strict=continuous,receipt=receipt)
                     if state!='Açık':break
                     out.put(('trade',last+' • İki satış emri açık • Yeni alım beklemede'))
                     follow=continuous or count<max_orders
-                    cycle_event(out,'open',last+(' • Hedef dolarsa tekrar taranacak' if follow else ' • Son alım, satıştan sonra oturum bitecek'),15 if quick else 45)
+                    cycle_event(out,'open',last+(' • Hedef sonrası net tutar kontrol edilecek' if follow else ' • Son alım, satıştan sonra oturum bitecek'),15 if quick else 45)
                     time.sleep(12 if quick else 42)
                 with transition:
                     log(last+' '+state)
@@ -416,6 +472,13 @@ def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=Fal
                     out.put(('trade','Alım dolmadı • 60 saniye sonra yeniden taranacak'))
                     break
                 if state!='Hedef' or (not continuous and count>=max_orders):return
+                if event.is_set():return
+                cycle_event(out,'settle',last+' • Gerçekleşen ücretler denetleniyor')
+                blocked=rotation_guard(keys,active,receipt)
+                if blocked:
+                    cycle_event(out,'blocked',blocked)
+                    out.put(('trade',blocked))
+                    return
                 waiting='Hedef tamamlandı'
                 rotate=continuous or quick
                 break

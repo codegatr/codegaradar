@@ -147,6 +147,71 @@ class StopMonitorTests(unittest.TestCase):
         self.assertTrue(self.prices(100)[1])
 
 
+class RotationCashTests(unittest.TestCase):
+    def setUp(self):
+        import core
+        self.c=core
+        self.active=('XYZUSDT',[1,2,3])
+        self.orders=[dict(symbol='XYZUSDT',orderId=i+1,orderListId=77,side=side,type=kind,status=state,
+                          executedQty=q,origQty=q,cummulativeQuoteQty=v)
+                     for i,(side,kind,state,q,v) in enumerate([
+                        ('BUY','LIMIT','FILLED','10','7'),
+                        ('SELL','LIMIT_MAKER','FILLED','9.97','7.014'),
+                        ('SELL','STOP_LOSS','CANCELED','0','0')])]
+        self.fills={1:[],2:[]}
+        for j,(oid,q,v,fee,asset) in enumerate([(1,'4','2.8','.004','XYZ'),
+                                                 (1,'6','4.2','.006','XYZ'),
+                                                 (2,'9.97','7.014','.007','USDT')]):
+            self.fills[oid].append(dict(symbol='XYZUSDT',orderId=oid,orderListId=77,id=j,isBuyer=oid==1,
+                                        qty=q,quoteQty=v,commission=fee,commissionAsset=asset))
+
+    def guard(self):
+        with patch.object(self.c,'signed',side_effect=lambda k,path,**kw:self.fills[kw['orderId']]) as req:
+            result=self.c.rotation_guard(None,self.active,self.orders)
+            self.assertTrue(all(x.args==(None,'myTrades') for x in req.call_args_list))
+            return result
+
+    def test_exact_floor_and_partial_fills(self):
+        self.assertEqual(self.guard(),'')
+        self.fills[2][0]['commission']='.00700001'
+        self.assertIn('altında',self.guard())
+
+    def test_full_purchase_even_with_dust(self):
+        self.orders[1]['cummulativeQuoteQty']=self.fills[2][0]['quoteQty']='7.001'
+        self.assertIn('altında',self.guard())
+
+    def test_external_or_missing_fee(self):
+        self.fills[1][0]['commissionAsset']='BNB'
+        self.assertIn('doğrulanamadı',self.guard())
+        del self.fills[1][0]['commission']
+        self.assertIn('doğrulanamadı',self.guard())
+
+    def test_wrong_or_duplicate_fills(self):
+        for changes in [dict(orderListId=78),dict(orderId=3),dict(isBuyer=True),dict(symbol='ABCUSDT'),
+                        dict(id=0),dict(qty='9.96'),dict(quoteQty='8'),dict(commission='NaN'),dict(commission='-1')]:
+            with self.subTest(changes=changes):
+                with patch.dict(self.fills[2][0],changes):
+                    self.assertIn('doğrulanamadı',self.guard())
+        self.fills[1].pop()
+        self.assertIn('doğrulanamadı',self.guard())
+
+    def test_base_fees_cannot_consume_other_inventory(self):
+        self.fills[2][0].update(commissionAsset='XYZ',commission='.021')
+        self.assertIn('doğrulanamadı',self.guard())
+
+    def test_buy_quote_commission(self):
+        self.fills[1][0]['commissionAsset']='USDT'
+        self.assertIn('altında',self.guard())
+
+    def test_receipt_and_failed_read(self):
+        receipt=[]
+        with patch.object(self.c,'signed',side_effect=self.orders):
+            self.assertEqual(self.c.status(None,self.active,strict=True,receipt=receipt),'Hedef')
+        self.assertEqual(receipt,self.orders)
+        with patch.object(self.c,'signed',side_effect=TimeoutError()):
+            self.assertIn('doğrulanamadı',self.c.rotation_guard(None,self.active,receipt))
+
+
 class OpportunityTests(unittest.TestCase):
     def setUp(self):
         import opportunity
@@ -276,13 +341,14 @@ class QuickTests(unittest.TestCase):
                     c.lock.touch()
                     return row[0],[1,2,3]
                 run.side_effect=enter
-                c.trade(None,stop,queue.Queue(),2,'7',quick=True)
+                with patch.object(c,'rotation_guard',return_value=''):
+                    c.trade(None,stop,queue.Queue(),2,'7',quick=True)
                 self.assertEqual([x.args[1][0] for x in run.call_args_list],[x[0] for x in rows[:n]])
                 self.assertEqual(scan.call_count,n)
                 stop.wait.assert_not_called()
                 api.assert_not_called()
 
-    def run_sequence(self,states,*,halt=False,same_bar=False,third=False):
+    def run_sequence(self,states,*,halt=False,same_bar=False,third=False,block=''):
         import core as c,queue,threading
         from unittest.mock import Mock
         symbols=['ABCUSDT','XYZUSDT']
@@ -298,7 +364,7 @@ class QuickTests(unittest.TestCase):
             def enter(keys,row,*args,**kwargs):
                 c.lock.touch(exist_ok=False)
                 return row[0],[1,2,3]
-            def result(*args,strict):
+            def result(*args,strict,receipt):
                 if not strict:raise ValueError()
                 if halt:stop.is_set.return_value=True
                 state=next(iterator)
@@ -307,7 +373,8 @@ class QuickTests(unittest.TestCase):
             iterator=iter(states)
             run.side_effect=enter
             status.side_effect=result
-            c.trade(None,stop,bus,1,'7',continuous=True)
+            with patch.object(c,'rotation_guard',return_value=block):
+                c.trade(None,stop,bus,1,'7',continuous=True)
             api.assert_not_called()
             self.assertEqual(scan.call_count,run.call_count+int(same_bar and not third))
             self.assertTrue(all(call.args[3]=='7' for call in run.call_args_list))
@@ -459,6 +526,18 @@ class QuickTests(unittest.TestCase):
             w.show_stops();w.titleinfo()
             self.assertNotIn('Stop mesafesi',w.windowTitle())
             w.deleteLater()
+
+    def test_guard_ends_cycle_with_reason(self):
+        import insights
+        pairs,locked,_,events=self.run_sequence(['Hedef'],block='Net nakit artışı yetersiz')
+        self.assertEqual(pairs,['ABCUSDT'])
+        self.assertFalse(locked)
+        view=insights.SessionView('Sürekli')
+        for kind,data in events:
+            if kind=='cycle':view.accept(data,'15:00')
+        view.finish(False,False)
+        self.assertIn('Net nakit',view.lines(0)[1])
+        self.assertEqual(view.targets,1)
 
     def test_exit_variants(self):
         import lab

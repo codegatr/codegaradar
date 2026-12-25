@@ -1571,13 +1571,13 @@ class Terminal(QWidget):
         self.budget()
     def budget(self,*_):
         goal='Net %0,10 hedefi • Komisyon ve kalan miktar dahil. Küçük kârlar stop zararını karşılamayabilir.' if self.netexit.isChecked() else 'Brüt hedef +%4'
-        self.disclose.setText('Yeni oturum   •   '+goal+'\nStop −%2 • İlk stopta oturum biter. Fiyat ve kâr garanti edilmez.')
+        self.disclose.setText('Yeni oturum   •   '+goal+'\nStop −%2 • İlk stopta oturum biter. Yeni alım için net nakit artışı ≥ %0,10 olmalı. Kâr garanti edilmez.')
         self.budgetlabel()
         self.details.amount=self.amount.currentText()
         self.lastfailure=None
         if self.loopmode.isChecked():
             self.maxtext.setText('Alım adedi ve toplam hacim sınırsız • Tek pozisyon')
-            self.disclose.setText(goal+'\nHer hedefte yeni parite aranır. Ücretler birikir. İlk stopta oturum biter.')
+            self.disclose.setText(goal+'\nYeni alım için satıştan net nakit artışı ≥ %0,10 olmalı. Ücretler birikir. İlk stopta oturum biter.')
         else:self.maxtext.setText('Oturum toplamı ≤ %.2f USDT + ücret'%(float(self.amount.currentText())*int(self.orders.currentText())))
         self.preferences()
     def preferences(self,*_):
