@@ -28,10 +28,11 @@ def equity(a,mark):
     a['dd']=max(a['dd'],100*(1-value/a['peak']))
 
 class Lab:
+    names=NAMES
     def __init__(self,path=None):
         self.path=path
         self.count=0
-        self.accounts=[blank() for _ in NAMES]
+        self.accounts=[blank() for _ in self.names]
         self.events=[]
         self.started=self.last=0
         self.pending=[]
@@ -40,7 +41,7 @@ class Lab:
         if path and path.exists():
             try:
                 data=json.loads(path.read_text('utf8'))
-                if len(data['accounts'])!=len(NAMES) or not all(blank().keys()<=a.keys() for a in data['accounts']):raise ValueError()
+                if len(data['accounts'])!=len(self.names) or not all(blank().keys()<=a.keys() for a in data['accounts']):raise ValueError()
                 self.accounts=data['accounts']
                 self.events=data['events']
                 self.started=data['started']
@@ -66,7 +67,7 @@ class Lab:
         self.scanned=now
 
     def event(self,i,ts,action,s,price,net=None):
-        self.events.insert(0,[ts,NAMES[i],action,s['symbol'],price,s['rsi'],s['volume'],net])
+        self.events.insert(0,[ts,self.names[i],action,s['symbol'],price,s['rsi'],s['volume'],net])
         del self.events[250:]
 
     def enter(self,i,a,s,ask,ts):
@@ -114,6 +115,9 @@ class Lab:
             self.event(i,ts,reason,p,price,net)
         equity(a,0 if reason else net)
 
+    def quoted_entry(self,i,a,s,bid,ask,ts):
+        return self.enter(i,a,s,ask,ts)
+
     def pulse(self,quotes,now):
         if not quotes or now<=self.last:return
         if not self.started:self.started=now
@@ -133,7 +137,7 @@ class Lab:
                 if not q or not self.scanned<q[0]<=now or now-self.scanned>90000 or now-s['bar']>STEP:continue
                 ts,bid,ask=q
                 if now-ts>60000 or not 0<bid<=ask<=bid*1.0015:continue
-                if self.enter(i,a,s,ask,ts):
+                if self.quoted_entry(i,a,s,bid,ask,ts):
                     self.mark(i,a,ts,bid,bid,bid)
                     changed=True
                     break
@@ -272,3 +276,73 @@ def sensitivity(result,index):
     if not scenarios:return None
     worst,symbol=min(scenarios)
     return sum(v>0 for v,_ in scenarios),len(scenarios),worst,symbol
+
+
+class Matched(Lab):
+    # One shared timeline. Rejected entries stay in cash until the reference exits.
+    names=('Güçlü hacim',)
+    variants=('Güçlü hacim','Dar makas','Fiyat sınırı','İki filtre')
+    def __init__(self,path=None):
+        super().__init__(path)
+        self.status='Yeni tarama bekleniyor'
+        a=self.accounts[0]
+        rules=[dict(net=0.,closed=0,wins=0,avoided=0.,missed=0.,dd=0.,peak=START) for _ in self.variants]
+        if not self.started and not a['closed'] and not a['pos'] and not self.events:a['rules']=rules
+        try:
+            if len(a['rules'])!=4 or any(not rules[0].keys()<=r.keys() for r in a['rules']):raise ValueError()
+            if a['pos'] and len(a['pos']['flags'])!=4:raise ValueError()
+            if any(len(event)!=9 or len(event[7])!=4 for event in self.events):raise ValueError()
+            for r in a['rules']:
+                if abs(r['net']-a['net']-r['avoided']+r['missed'])>1e-7:raise ValueError()
+        except (KeyError,TypeError,ValueError,AttributeError):
+            super().__init__()
+            self.accounts[0]['rules']=rules
+            self.error='Filtre kaydı doğrulanamadı. Dosya korunuyor.'
+
+    def observe(self,rows,now,gate):
+        self.pending=[]
+        if not gate[0]:
+            self.status=gate[1].split(' • ')[0]+'   •   Piyasa filtresi bekliyor'
+            return
+        self.scan(rows,now)
+        self.pending=[s for s in self.pending if s['volume']>=2.5]
+        self.status=f"Piyasa filtresi geçti   •   {len(self.pending)} güçlü hacim sinyali"
+
+    def quoted_entry(self,i,a,s,bid,ask,ts):
+        if not 2.5<=s['volume']<float('inf') or not 0<bid<=ask<float('inf') or not 0<s['close']<float('inf'):return False
+        spread=100*(ask/bid-1)
+        premium=100*(ask/s['close']-1)
+        narrow=spread<=.05+1e-10
+        capped=premium<=.10+1e-10
+        flags=[True,narrow,capped,narrow and capped]
+        if any(START+r['net']<STAKE*(1+FEE) for r in a['rules']):return False
+        return super().enter(i,a,dict(s,flags=flags,spread=spread,premium=premium),ask,ts)
+
+    def event(self,i,ts,action,s,price,net=None):
+        self.events.insert(0,[ts,action,s['symbol'],price,s['volume'],s['spread'],s['premium'],s['flags'],net])
+        del self.events[250:]
+        if net is None:return
+        for rule,taken in zip(self.accounts[0]['rules'],s['flags']):
+            if taken:
+                rule['closed']+=1
+                rule['wins']+=int(net>0)
+                rule['net']+=net
+            elif net<0:rule['avoided']-=net
+            else:rule['missed']+=net
+
+    def mark(self,i,a,ts,bid,low,high,opening=None):
+        super().mark(i,a,ts,bid,low,high,opening)
+        for k,r in enumerate(a['rules']):
+            value=START+r['net']+(a['mark'] if a['pos'] and a['pos']['flags'][k] else 0.)
+            r['peak']=max(r['peak'],value)
+            r['dd']=max(r['dd'],100*(1-value/r['peak']))
+
+    def results(self,now):
+        a=self.accounts[0]
+        for k,(name,r) in enumerate(zip(self.variants,a['rules'])):
+            pos=a['pos'] if a['pos'] and a['pos']['flags'][k] else None
+            missing=pos and (a['missing'] or not 0<=now-pos.get('observed',pos['ts'])<=60000)
+            yield dict(r,name=name,position=pos['symbol'] if pos else '—',
+                       mark=None if missing else a['mark'] if pos else 0.,
+                       delta=r['net']-a['net'],skipped=a['closed']-r['closed'],
+                       stress=stressed(dict(r,mark=0.,pos=None)))

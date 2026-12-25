@@ -147,6 +147,60 @@ class StopMonitorTests(unittest.TestCase):
         self.assertTrue(self.prices(100)[1])
 
 
+class MatchedTests(unittest.TestCase):
+    def setUp(self):
+        import lab
+        self.m=lab.Matched()
+    def scan(self,t=1000,vol=3,ok=True):
+        row=('DEMOUSDT',100,0,1,.1,'İzle',1,60,vol,0,0,0,[[0,0,0,0,100,0,t]])
+        self.m.observe([row],t+1,(ok,'gate'))
+    def quote(self,t,bid,ask):
+        self.m.pulse({'DEMOUSDT':(t,bid,ask)},t)
+    def test_future_only_and_shared_gate(self):
+        self.scan(ok=False);self.quote(1100,100,100.05)
+        self.scan(vol=2.49);self.quote(1200,100,100.05)
+        self.scan(1400);self.quote(1401,100,100.05)
+        self.assertEqual(self.m.events,[])
+        self.quote(1402,100,100.05)
+        self.assertEqual(self.m.events[0][7],[True]*4)
+        self.assertTrue(all(r['mark'] is None for r in self.m.results(70000)))
+    def test_matched_cash_and_skip(self):
+        self.scan();self.quote(1100,100,100.08)
+        self.assertEqual(self.m.events[0][7],[True,False,True,False])
+        self.quote(1200,96,96.01)
+        self.scan(901000);self.quote(901100,100.1,100.12)
+        self.assertEqual(self.m.events[0][7],[True,True,False,False])
+        self.quote(901200,105,105.01)
+        rows=list(self.m.results(901201))
+        self.assertEqual([r['closed'] for r in rows],[2,1,1,0])
+        self.assertGreater(rows[1]['avoided'],0)
+        self.assertGreater(rows[2]['missed'],0)
+        self.assertLess(rows[1]['stress'],rows[1]['net'])
+        for r in rows:self.assertAlmostEqual(r['delta'],r['avoided']-r['missed'])
+    def test_restart_and_no_second_entry(self):
+        import lab
+        with TemporaryDirectory() as tmp:
+            p=Path(tmp)/'matched.json'
+            self.m=lab.Matched(p)
+            self.scan();self.quote(1100,100,100.12)
+            self.m=lab.Matched(p);self.quote(1200,97,97.01)
+            self.m=lab.Matched(p);self.scan();self.quote(1300,100,100.01)
+            self.assertFalse(self.m.error)
+            self.assertEqual(len(self.m.events),2)
+            self.assertEqual(list(self.m.results(1300))[3]['skipped'],1)
+            self.assertIsNone(self.m.accounts[0]['pos'])
+    def test_broken_rules_do_not_overwrite(self):
+        import lab,json
+        with TemporaryDirectory() as tmp:
+            p=Path(tmp)/'matched.json'
+            a=lab.blank();a.update(closed=3,rules=[])
+            raw=json.dumps(dict(accounts=[a],started=1,last=1,events=[]))
+            p.write_text(raw,'utf8')
+            m=lab.Matched(p);m.save()
+            self.assertTrue(m.error)
+            self.assertEqual(p.read_text('utf8'),raw)
+
+
 class WalletTests(unittest.TestCase):
     def test_spot_totals(self):
         import wallet as w,universe
