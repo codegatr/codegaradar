@@ -2,6 +2,13 @@
 
 Windows için Binance Spot terminali. Piyasa taraması ve mum grafikleri anahtarsız çalışır. Gerçek emir gönderebilir. Kâr garantisi yoktur. İşlem tutarının tamamı kaybedilebilir.
 
+## 4.17.0 • Okunabilir işlem menüleri
+
+- İşlem, Ayarlar ve API sekmelerinde anahtarlar Açık veya Kapalı durumunu metinle gösterir.
+- Oturum sürerken Göster ve Gizle ile alım ayrıntıları incelenebilir. İşlem ayarları kilitli kalır. Sürekli modda geçerli olmayan alım adedi alanı gizlenir.
+- Devamı düğmesi menüyü aşağı kaydırır. En altta Başa dön görünür.
+- Zarar koruması, piyasa filtresi ve emir kuralları değişmedi.
+
 ## 4.16.0 • İki stop sonrası alım molası tercihi
 
 İşlem sekmesindeki **Zarar koruması • 2 stop / 24 sa** kutusu varsayılan olarak işaretlidir. Bu kural, son 24 saatte en az iki stop kaydı varsa yeni alımları bekletir.
@@ -158,7 +165,7 @@ Ayarlar bölümünde **Alım ve satış bildirimleri** varsayılan olarak açık
 
 ## Kullanım
 
-[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.16.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
+[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.17.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
 
 - **Emirler → Tüm açık emirler** tüm Spot paritelerindeki emirleri gösterir. Açık emirler her sekmede 15 saniyede bir sorgulanır. Sayaca tıklayarak listeyi açabilirsiniz. Parite geçmişi açıkken 30 saniyede bir yenilenir. Başlıktaki emir sayısının yanında sorgu saati vardır.
 - **Seçili parite geçmişi** grafikteki paritenin son 50 emrini listeler. Dolan, kalan, yüzde, durum ve tetik fiyatını kontrol edin. İptal edilmiş emrin dolmayan kısmı açık emir değildir. Aynı gruptaki bağlı satışlar tek pozisyona ait olabilir.
@@ -183,7 +190,7 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.16.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.17.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
  
 ## Hızlı hareketler
 

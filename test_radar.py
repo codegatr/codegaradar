@@ -1136,6 +1136,39 @@ class Tests(unittest.TestCase):
             self.assertEqual(check.call_count,2)
             self.assertEqual(req.call_count,3)
 
+    def test_menu_navigation_during_session(self):
+        import terminal as t,sys
+        app=t.QApplication.instance() or t.QApplication([])
+        with TemporaryDirectory() as tmp,patch.object(t.C,'folder',Path(tmp)),patch.object(t.C,'lock',Path(tmp)/'plan'),patch.object(t.C,'vault',Path(tmp)/'dummy'),patch.object(t.C,'legacy',return_value=False),patch.object(sys,'argv',['app','--test']),patch.object(t.C,'stop_window',return_value=(2,2000000000)),patch.object(t.C,'trade') as trade,patch.object(t.C,'signed') as request:
+            t.C.vault.touch()
+            w=t.Terminal();w.timer.stop();w.tab(0)
+            w.setAttribute(t.Qt.WA_DontShowOnScreen)
+            w.resize(1280,720);w.show()
+            w.loopmode.setChecked(True);w.trading=True;w.guard()
+            self.assertTrue(w.locknote.isVisible())
+            self.assertTrue(w.budgetbtn.isEnabled())
+            w.budgetbtn.click();app.processEvents()
+            self.assertTrue(w.budgetpanel.isVisible())
+            self.assertFalse(w.orders.isVisible())
+            for field in (w.pausebox,w.loopmode,w.netexit,w.amount,w.orders):
+                self.assertFalse(field.isEnabled())
+            w.pausebox.click()
+            self.assertTrue(w.pause_enabled)
+            bar=w.stack.currentWidget().verticalScrollBar()
+            self.assertTrue(w.morebtn.isVisible())
+            w.morebtn.click()
+            self.assertGreater(bar.value(),0)
+            bar.setValue(bar.maximum());w.morebtn.click()
+            self.assertEqual(bar.value(),0)
+            w.budgetbtn.click()
+            self.assertTrue(w.budgetpanel.isHidden())
+            w.trading=False;w.guard();w.loopmode.setChecked(False)
+            w.budgetbtn.click()
+            self.assertTrue(w.orders.isVisible())
+            self.assertTrue(w.locknote.isHidden())
+            trade.assert_not_called();request.assert_not_called()
+            w.hide();w.deleteLater()
+
     def test_pause_ui_confirm_cancel_reset(self):
         import terminal as t,sys
         app=t.QApplication.instance() or t.QApplication([])

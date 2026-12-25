@@ -290,14 +290,15 @@ QPushButton#main{background:#52efc1;color:#051d1c;border:none;font-weight:bold}
 QPushButton#stop{color:#ff8797;background:#361f2b;border-color:#683343}
 QPushButton:disabled,QPushButton#main:disabled{background:#1c2b3b;color:#8999ac}
 QLineEdit:focus{border:1px solid #52efc1}
-QComboBox QAbstractItemView{background:#18283e;selection-background-color:#264461}
+QComboBox QAbstractItemView{background:#18283e;color:#eff6ff;selection-background-color:#275472;selection-color:white;padding:4px}
+QComboBox:disabled{color:#c2d1e3;background:#132235}
 QTableView{border:0;background:#101a29;selection-background-color:#1c3a46;selection-color:#efffff;outline:0}
 QTableView::item{border-bottom:1px solid #1b2a3e;padding:0 3px}
 QTableView::item:hover{background:#1b3247}
 QPushButton#main:hover{background:#86ffdc}
 QHeaderView::section{padding:6px 2px;color:#94aac4;background:#142134;border:0;font-weight:600}
-QScrollBar:vertical{background:#122035;width:6px}
-QScrollBar::handle:vertical{background:#39526b;min-height:30px;border-radius:3px}
+QScrollBar:vertical{background:#122035;width:10px}
+QScrollBar::handle:vertical{background:#6489a9;min-height:34px;border-radius:5px}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}
 QScrollArea{border:0}QCheckBox{padding:3px 0}
 QToolTip{color:#eef4ff;background:#17283a;border:1px solid #405770}
@@ -1175,6 +1176,42 @@ class UpdateCard(QWidget):
         if finish:self.timeout.start(12000 if error else 7000)
         elif self.isVisible():self.pulse.start(300)
 
+class MenuSwitch(QCheckBox):
+    """Keep native keyboard, accessible state and click handling."""
+    def __init__(self,text):
+        super().__init__(text)
+        self.setFont(fnt(12,True))
+        self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
+        self.setCursor(Qt.PointingHandCursor)
+    def sizeHint(self):
+        return QSize(230,42)
+    def minimumSizeHint(self):
+        return self.sizeHint()
+    def hitButton(self,pos):
+        return self.rect().contains(pos)
+    def paintEvent(self,event):
+        on=self.isChecked()
+        active=self.isEnabled()
+        p=QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        width=self.width()
+        edge=A if self.hasFocus() else B if active and self.underMouse() else '#354d65'
+        p.setPen(pen(edge))
+        p.setBrush(QColor('#192e43' if active else '#132235'))
+        p.drawRoundedRect(QRectF(1,1,width-2,40),8,8)
+        p.setPen(QColor(T if active else '#c2d1e3'))
+        p.drawText(QRectF(10,1,width-109,40),Qt.AlignVCenter|Qt.TextWordWrap,self.text())
+        tone=A if on else '#c5d2e5'
+        p.setPen(QColor(tone))
+        p.drawText(QRectF(width-97,0,50,42),Qt.AlignRight|Qt.AlignVCenter,'Açık' if on else 'Kapalı')
+        p.setPen(pen(tone))
+        p.setBrush(QColor('#156657' if on else '#23364a'))
+        p.drawRoundedRect(QRectF(width-40,13,30,16),8,8)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(tone))
+        p.drawEllipse(QPointF(width-(18 if on else 32),21),5,5)
+        p.end()
+
 class Terminal(QWidget):
     def __init__(self):
         super().__init__();self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground);self.setWindowTitle(updater.BRAND+' '+updater.CURRENT);self.resize(1550,890);self.setMinimumSize(1120,680)
@@ -1328,7 +1365,10 @@ class Terminal(QWidget):
             field.setWordWrap(True)
             panel.addWidget(field)
         self.pause_enabled=True
-        self.pausebox=QCheckBox('Zarar koruması • 2 stop / 24 sa')
+        self.locknote=label('Oturum açık • İşlem ayarları kilitli',12,B,True)
+        self.locknote.setWordWrap(True)
+        l.addWidget(self.locknote)
+        self.pausebox=MenuSwitch('Zarar koruması • 2 stop / 24 sa')
         self.pausebox.setChecked(True)
         self.pausebox.setToolTip('Yalnızca yeni oturumu etkiler. Pozisyon stopu ve ilk stopta oturum sonu değişmez.')
         self.pausebox.clicked.connect(self.change_pause)
@@ -1353,21 +1393,31 @@ class Terminal(QWidget):
         self.amount=combo(['6.00','6.50','7.00','7.49'],self.cfg.get('amount','7.49'))
         self.orders=combo(['1','2'],self.cfg.get('orders','2'))
         row(limits,label('Alım başına USDT',12,SUB),None,self.amount)
-        row(limits,label('En çok alım',12,SUB),None,self.orders)
-        self.loopmode=QCheckBox('Her hedeften sonra otomatik devam et')
+        self.orderlimit=label('En çok alım',12,SUB)
+        row(limits,self.orderlimit,None,self.orders)
+        self.loopmode=MenuSwitch('Hedeften sonra otomatik devam')
         self.loopmode.setToolTip('Tek açık işlem. Alım sayısı ve toplam işlem hacmi sınırsız. İlk stopta biter.')
         limits.addWidget(self.loopmode)
         self.loopmode.toggled.connect(self.loop_changed)
-        self.netexit=QCheckBox('Yeni oturumda net %0,10 hedefle')
+        self.netexit=MenuSwitch('Net %0,10 hedefi')
         self.netexit.setChecked(not self.testmode and (C.folder/'net-010.enabled').is_file())
         limits.addWidget(self.netexit)
         self.netexit.toggled.connect(self.net_changed)
         self.amount.currentTextChanged.connect(self.budget);self.orders.currentTextChanged.connect(self.budget)
-        self.maxtext=label('',12,G,True);l.addWidget(self.maxtext)
+        self.maxtext=label('',12,G,True);self.maxtext.setWordWrap(True);l.addWidget(self.maxtext)
         self.disclose=label('Hedef +%4  •  Stop −%2\nİlk stopta oturum biter. Zarar stopu aşabilir.',12,SUB);self.disclose.setWordWrap(True);l.addWidget(self.disclose)
         self.details=Insights();l.addWidget(self.details)
         self.nextbook=self.nextsample=0;self.selection_id=0
         l.addStretch()
+        self.morebtn=btn('Devamı ↓',self.scroll_menu)
+        self.morebtn.setFixedHeight(30)
+        right.addWidget(self.morebtn)
+        for i in range(self.stack.count()):
+            bar=self.stack.widget(i).verticalScrollBar()
+            bar.rangeChanged.connect(self.menu_hint)
+            bar.valueChanged.connect(self.menu_hint)
+        self.stack.currentChanged.connect(self.menu_hint)
+        self.menu_hint()
         self.notice=label('',12,G,True);self.notice.setWordWrap(True);right.addWidget(self.notice)
         self.accept=btn('Devam Et  •  Gerçek işlem',self.start,'main');self.accept.setMinimumHeight(41);right.addWidget(self.accept)
         self.halt=btn('Yeni alımları durdur',self.haltfn,'stop');self.halt.setEnabled(False);right.addWidget(self.halt)
@@ -1384,8 +1434,8 @@ class Terminal(QWidget):
         self.alerts=FillAlerts(self,C.folder/'bildirimler.txt')
         self.switches={}
         for key,txt,d in [('ema','EMA çizgileri',True),('volume','Hacim sütunları',True),('beep','Yeni strateji sinyalinde ses',False),('alerts','Alım ve satış bildirimleri',True),('nearstop','Satış stopuna %0,5 kala uyar',True),('hide','Tutarları gizle',False)]:
-            c=QCheckBox(txt);c.setChecked(self.cfg.get(key,d));settings.addWidget(c);self.switches[key]=c;c.toggled.connect(self.preferences)
-        self.autorun=QCheckBox('Windows ile başlat ve çökme sonrası aç')
+            c=MenuSwitch(txt);c.setChecked(self.cfg.get(key,d));settings.addWidget(c);self.switches[key]=c;c.toggled.connect(self.preferences)
+        self.autorun=MenuSwitch('Windows ile başlat ve çökünce aç')
         self.autorun.setEnabled(self.installed)
         self.autorun.setChecked(self.installed and continuity.enabled())
         self.autorun.clicked.connect(self.set_startup);settings.addWidget(self.autorun)
@@ -1404,7 +1454,7 @@ class Terminal(QWidget):
         self.key=QLineEdit();self.secret=QLineEdit()
         for field,n in [(self.key,'API Key'),(self.secret,'Secret Key')]:
             field.setPlaceholderText(n);field.setEchoMode(QLineEdit.Password);api.addWidget(field)
-        self.savekey=QCheckBox('Başarılı testte şifreli sakla');self.savekey.setChecked(True);api.addWidget(self.savekey)
+        self.savekey=MenuSwitch('Başarılı testte şifreli sakla');self.savekey.setChecked(True);api.addWidget(self.savekey)
         desc=label('Alanları boş bırakırsanız Windows hesabınızdaki mevcut kayıt kullanılır. Yalnızca kendi HMAC anahtarınızı girin. Çekim ve transfer izni vermeyin.',12,SUB)
         desc.setWordWrap(True);api.addWidget(desc)
         self.testbtn=btn('Emirsiz bağlantı testi',self.probe);api.addWidget(self.testbtn)
@@ -1557,18 +1607,27 @@ class Terminal(QWidget):
         p=(Path(sys.executable).parent if getattr(sys,'frozen',False) else Path.cwd()/'outputs')/n
         if p.exists():os.startfile(str(p))
         else:self.foot.setText(n+' bulunamadı.')
+    def menu_hint(self,*_):
+        bar=self.stack.currentWidget().verticalScrollBar()
+        self.morebtn.setVisible(bar.maximum()>0)
+        self.morebtn.setText('Devamı ↓' if bar.value()<bar.maximum() else 'Başa dön ↑')
+    def scroll_menu(self):
+        bar=self.stack.currentWidget().verticalScrollBar()
+        bar.setValue(bar.value()+max(1,bar.pageStep()-48) if bar.value()<bar.maximum() else 0)
     def togglebudget(self):
         self.budgetpanel.setVisible(self.budgetpanel.isHidden());self.budgetlabel();self.layout_mode()
     def loop_changed(self,checked):
+        self.orderlimit.setVisible(not checked)
+        self.orders.setVisible(not checked)
         self.orders.setEnabled(not checked and not self.trading)
         self.budget()
         self.layout_mode()
         self.guard()
     def budgetlabel(self):
         if self.loopmode.isChecked():
-            self.budgetbtn.setText('Sürekli   •   '+self.amount.currentText()+' USDT / alım   '+('▾' if self.budgetpanel.isHidden() else '▴'))
+            self.budgetbtn.setText('Sürekli   •   '+self.amount.currentText()+' USDT / alım   '+('Göster' if self.budgetpanel.isHidden() else 'Gizle'))
             return
-        self.budgetbtn.setText('Alım sınırı   •   '+self.orders.currentText()+' × '+self.amount.currentText()+' USDT   '+('▾' if self.budgetpanel.isHidden() else '▴'))
+        self.budgetbtn.setText('Alım sınırı   •   '+self.orders.currentText()+' × '+self.amount.currentText()+' USDT   '+('Göster' if self.budgetpanel.isHidden() else 'Gizle'))
     def net_changed(self,checked):
         if not self.testmode:
             try:
@@ -1831,7 +1890,7 @@ class Terminal(QWidget):
         self.render_summary()
         self.pausebox.setEnabled(not (self.trading or self.child or self.old or C.lock.exists()))
         pause=C.entry_pause(pause_enabled=self.pause_enabled) if not C.lock.exists() and C.vault.exists() else ''
-        self.budgetbtn.setEnabled(not self.trading)
+        self.locknote.setVisible(self.trading)
         blocked=bool(pause) or self.old or self.trading or self.testmode or self.child is not None
         self.accept.setEnabled(not blocked and self.stack.currentIndex()==0 and C.vault.exists())
         self.halt.setEnabled(self.trading and not self.stop.is_set());self.halt.setText('Takibi durdur' if self.recovering else 'Yeni alımları durdur')
