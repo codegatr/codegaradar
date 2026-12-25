@@ -2,6 +2,15 @@
 
 Windows için Binance Spot terminali. Piyasa taraması ve mum grafikleri anahtarsız çalışır. Gerçek emir gönderebilir. Kâr garantisi yoktur. İşlem tutarının tamamı kaybedilebilir.
 
+## 4.15.0 • Bağlı satış kontrolü
+
+Açık emir sayacı tüm Spot hesabını gösterir. Yeni satır, yerel plandaki hedef ve stop emirlerinin gelen açık emir yanıtıyla eşleşip eşleşmediğini gösterir. Aynı paritedeki ilgisiz bir satış tek başına eşleşme sayılmaz.
+
+- Emir kimlikleri yerel gönderim ve hemen arkasındaki yanıt kaydından alınır. Parite, ortak grup, satış türleri, hedef fiyatı, stop tetikleyicisi ve miktarlar karşılaştırılır. Kısmi gerçekleşme ayrıca belirtilir.
+- Son açık emir yanıtı 40 saniyeden eskiyse veya kayıt eksikse eşleşme onaylanmaz. İki çıkışın görünmemesi tek başına satış ya da iptal kanıtı değildir. Binance Spot emirleri ve işlem geçmişini kontrol edin.
+- Eşleşme bir anlık görüntüdür. Bakiyenin tamamının korunacağını, stopun belirli bir fiyattan gerçekleşeceğini veya zararın önleneceğini garanti etmez.
+- Fırsat radarındaki “Emir beklerken” sanal hesabı yalnızca bu eşleşme güncel olduğunda yeni sanal giriş değerlendirir. Gerçek emir kuralları değişmedi. Yeni API sorgusu eklenmedi.
+
 ## 4.14.0 • Yeni alımdan önce net nakit kontrolü
 
 Standart veya sürekli oturumda hedef satış tamamlandığında, otomatik devam için kalan alım hakkı varsa bot önce ilgili emir grubunu ve iki emrin gerçekleşmelerini denetler. Ücretler dahil satıştan dönen USDT, harcanan toplam USDT'nin en az 1,001 katı olmalıdır. Kalan küçük coin bakiyesi nakit kazanca eklenmez. Gerçekleşme fiyatı kaymayı zaten içerir.
@@ -141,7 +150,7 @@ Ayarlar bölümünde **Alım ve satış bildirimleri** varsayılan olarak açık
 
 ## Kullanım
 
-[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.14.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
+[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.15.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
 
 - **Emirler → Tüm açık emirler** tüm Spot paritelerindeki emirleri gösterir. Açık emirler her sekmede 15 saniyede bir sorgulanır. Sayaca tıklayarak listeyi açabilirsiniz. Parite geçmişi açıkken 30 saniyede bir yenilenir. Başlıktaki emir sayısının yanında sorgu saati vardır.
 - **Seçili parite geçmişi** grafikteki paritenin son 50 emrini listeler. Dolan, kalan, yüzde, durum ve tetik fiyatını kontrol edin. İptal edilmiş emrin dolmayan kısmı açık emir değildir. Aynı gruptaki bağlı satışlar tek pozisyona ait olabilir.
@@ -166,7 +175,7 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.14.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.15.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
  
 ## Hızlı hareketler
 

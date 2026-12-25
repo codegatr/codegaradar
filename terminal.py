@@ -1189,7 +1189,7 @@ class Terminal(QWidget):
         self.quicklab=lab.Quick(None if self.testmode else C.folder/'cikis-v1.json')
         self.matched=lab.Matched(None if self.testmode else C.folder/'filtre-v1.json')
         self.labwin=None;self.replay=None;self.labcount=0
-        self.lastsignal=set();self.orderread()
+        self.planids=();self.lastsignal=set();self.orderread()
         if not self.testmode:
             try:
                 for line in reversed((C.folder/'islemler.txt').read_text(encoding='utf8').splitlines()):
@@ -1290,6 +1290,11 @@ class Terminal(QWidget):
         row(right,*self.tabs)
         self.openbtn=btn('Spot emirleri sorgulanıyor…',self.showopen)
         right.addWidget(self.openbtn)
+        self.pairhint=''
+        self.pairorders=[]
+        self.pairseen=None
+        self.pairline=label('',12,SUB,True);self.pairline.setWordWrap(True)
+        self.pairline.hide();right.addWidget(self.pairline)
         self.stophint=''
         self.stopwatch=insights.StopMonitor()
         self.stopline=label('',12,G,True);self.stopline.setWordWrap(True)
@@ -1500,6 +1505,7 @@ class Terminal(QWidget):
     def moreorders(self):
         self.pagecap+=15;self.paintorders()
     def again(self,*_):
+        self.pairseen=None;self.pairorders=[];self.pairhint=''
         self.refreshid+=1;self.nextopen=0;self.nextorders=0;self.pagecap=10
         self.ordersData=[];self.paintorders();self.orderStatus.setText('Binance yanıtı bekleniyor…')
     def showopen(self):
@@ -1618,9 +1624,12 @@ class Terminal(QWidget):
             return
         gap,symbol,price,stop=fresh[0]
         if not self.cfg.get('hide'):
-            self.stophint=f'   |   Stop mesafesi %{gap:.3f}'
+            self.stophint=f'   |   Stop mesafesi %{gap:.3f}'+(' (en yakın)' if len(watch.orders)>1 else '')
         extra='   •   Eksik fiyat' if len(fresh)<len(watch.orders) else ''
         text='Stop seviyesi görüldü • Emirleri kontrol edin' if gap<=0 else f'Stopa mesafe %{gap:.3f}'
+        if self.order and self.pair_status(time.monotonic())[0]!='matched':
+            extra+='   •   Planla eşleşme yok'
+            self.stophint=''
         self.stopline.setText(f'{symbol}   •   {text}'+extra)
         self.stopline.setStyleSheet('color:'+(R if gap<=C.D('0.5') else SUB))
         if warnings and self.cfg.get('nearstop',True) and not self.testmode:
@@ -1630,6 +1639,22 @@ class Terminal(QWidget):
     def orderread(self):
         try:self.order=json.loads(C.lock.read_text(encoding='utf8')) if C.lock.exists() else {}
         except Exception:self.order={}
+        if not isinstance(self.order,dict):self.order={}
+        self.planids=insights.plan_ids(self.order,C.folder/'islemler.txt') if self.order else ()
+
+    def pair_status(self,now):
+        return insights.exit_pair(self.order,self.planids,self.pairorders,self.pairseen,now)
+
+    def draw_pair(self,now):
+        status,note=self.pair_status(now)
+        if status=='none' and C.lock.exists():
+            status,note='unknown','Yerel emir kaydı okunamadı'
+        self.pairline.setVisible(status!='none')
+        self.pairline.setText(note)
+        self.pairline.setStyleSheet('color:'+({'matched':A,'check':R}.get(status,G)))
+        hint={'matched':'Hedef + stop eşleşti','check':'Çıkışları kontrol et','unknown':'Çıkışlar doğrulanamadı'}.get(status)
+        self.pairhint='   |   '+hint if hint else ''
+
     def orderdisplay(self):
         o=self.order;symbol=o.get('symbol');v=self.tick.get(symbol)
         self.planbox.parentWidget().setVisible(bool(symbol))
@@ -1947,7 +1972,7 @@ class Terminal(QWidget):
         self.cyclebox.setToolTip('\n'.join(t+'   '+msg for t,msg in self.cycle.history))
 
     def titleinfo(self):
-        self.setWindowTitle(updater.BRAND+' '+updater.CURRENT+'   /   Binance Spot Radar'+('   |   Yalnızca takip' if self.recovering else '   |   Sürekli' if self.trading and self.loopmode.isChecked() and not self.stop.is_set() else '')+self.orderhint+('' if self.cfg.get('hide') else self.stophint)+'    •    '+self.scanstamp)
+        self.setWindowTitle(updater.BRAND+' '+updater.CURRENT+'   /   Binance Spot Radar'+('   |   Yalnızca takip' if self.recovering else '   |   Sürekli' if self.trading and self.loopmode.isChecked() and not self.stop.is_set() else '')+self.orderhint+self.pairhint+('' if self.cfg.get('hide') else self.stophint)+'    •    '+self.scanstamp)
     def step(self):
         now=time.monotonic()
         deadline=now+.035
@@ -1998,10 +2023,7 @@ class Terminal(QWidget):
                     try:self.lab.pulse(self.feed.lab_quotes,int(time.time()*1000))
                     except Exception:self.lab.error='Sanal fiyatlar işlenemedi.'
                     try:
-                        observed=self.stopwatch.observed
-                        waiting=self.order.get('symbol')
-                        if observed is None or not 0<=time.time()-observed<=40 or not any(s==waiting for s,_ in self.stopwatch.orders):
-                            waiting=None
+                        waiting=self.order.get('symbol') if self.pair_status(now)[0]=='matched' else None
                         self.opportunities.pulse(v,self.feed.lab_quotes,int(time.time()*1000),waiting)
                     except Exception:self.opportunities.error='Fırsat verisi doğrulanamadı.'
                     try:self.quicklab.pulse(self.feed.lab_quotes,int(time.time()*1000))
@@ -2061,6 +2083,9 @@ class Terminal(QWidget):
                 else:
                     self.nextopen=now+(90 if msg else 15)
                     self.stophint=''
+                    self.pairorders=[] if msg else data
+                    self.pairseen=None if msg else now
+                    self.draw_pair(now)
                     self.stopwatch.accept(None if msg else data,time.time())
                     self.stopstamp=0
                     state=sorted((r.get('symbol'),r.get('orderId'),r.get('executedQty')) for r in data)
@@ -2133,13 +2158,14 @@ class Terminal(QWidget):
             self.guard()
         if now>=self.stopstamp:
             self.stopstamp=now+2
-            oldhint=self.stophint
+            oldhint=self.stophint,self.pairhint
+            self.draw_pair(now)
             try:self.show_stops()
             except Exception:
                 self.stopline.setText('Stop mesafesi doğrulanamadı.')
                 self.stopline.show()
                 self.stophint=''
-            if oldhint!=self.stophint:self.titleinfo()
+            if oldhint!=(self.stophint,self.pairhint):self.titleinfo()
         if self.openstamp and now-self.openstamp>40:
             self.openstamp=0;self.openbtn.setText('Emir verisi eski • Yenile')
             self.orderhint='   |   Emir verisi eski';self.titleinfo()

@@ -105,6 +105,76 @@ class MonthTests(unittest.TestCase):
         self.assertEqual(lab._play(data,frames,4,'B')['test'][0]['closed'],1)
 
 
+class ExitPairTests(unittest.TestCase):
+    def setUp(self):
+        import insights
+        self.i=insights
+        self.plan=dict(symbol='ABCUSDT',listClientOrderId='AR123',pendingQuantity='10',
+                       pendingAbovePrice='105',pendingBelowStopPrice='97')
+        self.ids=(7,8,9)
+        self.rows=[dict(symbol='ABCUSDT',orderId=i,orderListId=44,side='SELL',type=t,
+                        price='105.0',stopPrice='97.00',origQty='10.0',executedQty='0',status='NEW')
+                   for i,t in [(8,'LIMIT_MAKER'),(9,'STOP_LOSS')]]
+
+    def result(self,orders=None,now=100,ids=None):
+        return self.i.exit_pair(self.plan,self.ids if ids is None else ids,
+                                self.rows if orders is None else orders,100,now)[0]
+
+    def test_exact_pair_with_unrelated_orders(self):
+        self.assertEqual(self.result([dict(self.rows[1],orderId=21),*reversed(self.rows)]),'matched')
+        self.assertEqual(self.result([dict(x,orderId=x['orderId']+20) for x in self.rows]),'unknown')
+
+    def test_bad_group(self):
+        for change in [dict(orderListId=45),dict(orderId=8),dict(side='BUY'),dict(symbol='OTHERUSDT'),
+                       dict(type='LIMIT_MAKER'),dict(trailingDelta=10),dict(status='CANCELED')]:
+            with patch.dict(self.rows[1],change):
+                self.assertEqual(self.result(),'check')
+
+    def test_bad_quantity_or_trigger(self):
+        for change in [dict(origQty='9'),dict(stopPrice='96'),dict(executedQty='1'),
+                       dict(status='PARTIALLY_FILLED'),dict(stopPrice='NaN')]:
+            with patch.dict(self.rows[1],change):
+                self.assertNotEqual(self.result(),'matched')
+        self.rows[0]['price']='106'
+        self.assertEqual(self.result(),'check')
+
+    def test_stale_or_missing(self):
+        self.assertEqual(self.result(now=140),'matched')
+        for stamp in (99,141):
+            self.assertEqual(self.result(now=stamp),'unknown')
+        self.assertEqual(self.result(ids=()),'unknown')
+        self.assertEqual(self.result([]),'unknown')
+        self.assertEqual(self.result(self.rows[:1]),'check')
+
+    def test_journal_matching(self):
+        import json
+        with TemporaryDirectory() as folder:
+            path=Path(folder)/'log.txt'
+            stamp='2026-12-25 12:23:45 '
+            send=stamp+'Gönderim '+json.dumps(self.plan)+'\n'
+            path.write_text(send+stamp+'ABCUSDT [7, 8, 9]\n','utf8')
+            self.assertEqual(self.i.plan_ids(self.plan,path),self.ids)
+            self.assertFalse(self.i.plan_ids(dict(self.plan,listClientOrderId='AR999'),path))
+            for text in ['ABCUSDT [7,7,9]','ABCUSDT [7,8', 'OTHERUSDT [7,8,9]', 'ABCUSDT Hedef']:
+                path.write_text(send+stamp+text,'utf8')
+                self.assertFalse(self.i.plan_ids(self.plan,path))
+
+    def test_window_clears_status(self):
+        import terminal as t,sys
+        app=t.QApplication.instance() or t.QApplication([])
+        with TemporaryDirectory() as tmp,patch.object(t.C,'folder',Path(tmp)),patch.object(t.C,'lock',Path(tmp)/'plan'),patch.object(t.C,'vault',Path(tmp)/'empty'),patch.object(t.C,'legacy',return_value=False),patch.object(sys,'argv',['app','--test']):
+            w=t.Terminal();w.timer.stop()
+            w.order=self.plan;w.planids=self.ids;w.pairorders=self.rows;w.pairseen=100
+            w.draw_pair(100);w.titleinfo()
+            self.assertIn('eşleşti',w.windowTitle())
+            w.draw_pair(150);w.titleinfo()
+            self.assertNotIn('eşleşti',w.windowTitle())
+            self.assertIn('doğrulanamadı',w.windowTitle())
+            w.order={};w.draw_pair(151)
+            self.assertTrue(w.pairline.isHidden())
+            w.deleteLater()
+
+
 class StopMonitorTests(unittest.TestCase):
     def setUp(self):
         import insights

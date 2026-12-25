@@ -182,3 +182,58 @@ class SessionView:
             action='Kontrol' if self.stage=='open' else 'Tarama'
             note+=f'   /   {action} ~{left} sn' if left else '   /   Yanıt bekleniyor'
         return head,note,self.last
+
+
+def plan_ids(plan,journal):
+    # The send and its response are written consecutively. Do not guess by symbol.
+    import json
+    try:
+        if not plan['listClientOrderId'].startswith('AR'):return ()
+        with journal.open('rb') as file:
+            file.seek(max(0,file.seek(0,2)-16384))
+            lines=file.read().splitlines()
+        if len(lines)<2:return ()
+        sent=lines[-2].decode('utf8').split(maxsplit=3)
+        accepted=lines[-1].decode('utf8').split(maxsplit=3)
+        if sent[2]!='Gönderim' or json.loads(sent[3])!=plan or accepted[2]!=plan['symbol']:return ()
+        ids=json.loads(accepted[3])
+        if not isinstance(ids,list) or len(ids)!=3 or any(type(i)!=int or i<0 for i in ids):return ()
+        return tuple(ids) if len(set(ids))==3 else ()
+    except (OSError,ValueError,KeyError,AttributeError,TypeError,IndexError):
+        return ()
+
+
+def exit_pair(plan,ids,orders,observed,now):
+    # Check a single snapshot. No inference about execution, holdings or later fills.
+    if not plan:return 'none',''
+    if observed is None or not 0<=now-observed<=40:
+        return 'unknown','Güncel açık emir verisi bekleniyor'
+    if not ids:return 'unknown','Yerel emir grubu eşleştirilemedi'
+    try:
+        same=[r for r in orders if r['symbol']==plan['symbol'] and r['orderId'] in ids]
+        if not same:return 'unknown','Planın açık emirleri bulunamadı • Sonucu kontrol edin'
+        if len(same)!=2 or len({r['orderId'] for r in same})!=2:
+            return 'check','İki bağlı satış görülmedi • Emirleri kontrol edin'
+        group=same[0]['orderListId']
+        if type(group)!=int or group<0 or any(r['orderListId']!=group for r in same):
+            return 'check','Satış grupları uyuşmuyor'
+        legs={r['type']:r for r in same}
+        if set(legs)!={'LIMIT_MAKER','STOP_LOSS'} or any(r['side']!='SELL' for r in same):
+            return 'check','Hedef ve stop birlikte doğrulanamadı'
+        target,stop=legs['LIMIT_MAKER'],legs['STOP_LOSS']
+        if stop.get('trailingDelta') is not None:return 'check','Sabit stop doğrulanamadı'
+        for order,key,field in ((target,'price','pendingAbovePrice'),(stop,'stopPrice','pendingBelowStopPrice')):
+            price=D(order[key])
+            if not price.is_finite() or price<=0 or price!=D(plan[field]):
+                return 'check','Hedef veya stop fiyatı planla uyuşmuyor'
+        if D(stop['stopPrice'])>=D(target['price']):return 'check','Çıkış seviyeleri tutarsız'
+        size=D(plan['pendingQuantity'])
+        if not size.is_finite() or size<=0 or any(D(r['origQty'])!=size for r in same):
+            return 'check','Satış miktarı planla uyuşmuyor'
+        if any(r['status']=='PARTIALLY_FILLED' or D(r['executedQty'])>0 for r in same):
+            return 'check','Kısmi satış • Kalan miktarı kontrol edin'
+        if any(r['status']!='NEW' or D(r['executedQty'])!=0 for r in same):
+            return 'check','Satışların açık olduğu doğrulanamadı'
+        return 'matched','Hedef ve stop planla eşleşiyor'
+    except (TypeError,KeyError,ValueError,ArithmeticError):
+        return 'unknown','Eksik emir bilgisi • Eşleşme doğrulanamadı'
