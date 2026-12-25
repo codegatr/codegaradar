@@ -282,15 +282,19 @@ class QuickTests(unittest.TestCase):
                 stop.wait.assert_not_called()
                 api.assert_not_called()
 
-    def run_sequence(self,states,*,halt=False):
+    def run_sequence(self,states,*,halt=False,same_bar=False,third=False):
         import core as c,queue,threading
         from unittest.mock import Mock
-        rows=[(s,1,0,1,.01,'İzle') for s in ('ABCUSDT','XYZUSDT')]
+        symbols=['ABCUSDT','XYZUSDT']
+        if third:symbols.append('DEFUSDT')
+        def scan_rows():
+            stamp=899999 if same_bar else scan.call_count*900000-1
+            return 30,[(s,1,0,1,.01,'İzle',[[0]*6+[stamp]]) for s in symbols]
         stop=Mock(spec=threading.Event)
         stop.is_set.return_value=False
-        stop.wait.return_value=False
+        stop.wait.return_value=same_bar
         bus=queue.Queue()
-        with TemporaryDirectory() as tmp,patch.object(c,'lock',Path(tmp)/'x'),patch.object(c,'log'),patch.object(c,'require_entry'),patch.object(c,'check',return_value=10),patch.object(c,'market_gate',return_value=(True,'')),patch.object(c,'scan',return_value=(30,rows)) as scan,patch.object(c,'ranked_signals',return_value=rows),patch.object(c,'execute') as run,patch.object(c,'status') as status,patch.object(c.time,'sleep'),patch.object(c,'signed') as api:
+        with TemporaryDirectory() as tmp,patch.object(c,'lock',Path(tmp)/'x'),patch.object(c,'log'),patch.object(c,'require_entry'),patch.object(c,'check',return_value=10),patch.object(c,'market_gate',return_value=(True,'')),patch.object(c,'scan',side_effect=scan_rows) as scan,patch.object(c,'ranked_signals',side_effect=lambda rows:rows),patch.object(c,'execute') as run,patch.object(c,'status') as status,patch.object(c.time,'sleep'),patch.object(c,'signed') as api:
             def enter(keys,row,*args,**kwargs):
                 c.lock.touch(exist_ok=False)
                 return row[0],[1,2,3]
@@ -305,9 +309,41 @@ class QuickTests(unittest.TestCase):
             status.side_effect=result
             c.trade(None,stop,bus,1,'7',continuous=True)
             api.assert_not_called()
-            self.assertEqual(scan.call_count,run.call_count)
+            self.assertEqual(scan.call_count,run.call_count+int(same_bar and not third))
             self.assertTrue(all(call.args[3]=='7' for call in run.call_args_list))
             return [call.args[1][0] for call in run.call_args_list],c.lock.exists(),stop.wait.call_count,list(bus.queue)
+
+    def test_same_candle_ab_no_reentry(self):
+        pairs,locked,waits,events=self.run_sequence(['Hedef','Hedef'],same_bar=True)
+        self.assertEqual(pairs,['ABCUSDT','XYZUSDT'])
+        self.assertFalse(locked)
+        self.assertEqual(waits,1)
+        self.assertIn('2 eski sinyal',events[-2][1][1])
+
+    def test_same_candle_third_symbol_still_eligible(self):
+        pairs,_,_,events=self.run_sequence(['Hedef','Hedef','Stop'],same_bar=True,third=True)
+        self.assertEqual(pairs,['ABCUSDT','XYZUSDT','DEFUSDT'])
+        self.assertEqual(events[-2][1],'DEFUSDT • Stop')
+
+    def test_stale_summary_limits(self):
+        import insights
+        for age in (-5001,-5000,0,120000,120001):
+            self.assertEqual(insights.summary_fresh(200000,200000+age),-5000<=age<=120000)
+        self.assertFalse(insights.summary_fresh(None,200000))
+
+    def test_session_late_and_recovery(self):
+        import insights
+        view=insights.SessionView('Sürekli')
+        view.accept(('open','Çıkış izleniyor',145),'14:00:00',100)
+        self.assertFalse(view.delayed(175))
+        self.assertTrue(view.delayed(176))
+        self.assertIn('doğrulanamadı',view.lines(176)[1])
+        view.accept(('scan','Tarama',0),'14:01:20',180)
+        self.assertFalse(view.delayed(180))
+        self.assertTrue(view.delayed(271))
+        self.assertEqual(view.targets,0)
+        view.finish(True,False)
+        self.assertFalse(view.delayed(400))
 
     def test_continuous_until_stop(self):
         pairs,locked,waits,events=self.run_sequence(['Hedef']*3+['Stop'])

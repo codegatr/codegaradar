@@ -124,6 +124,10 @@ class StopMonitor:
         return sorted(fresh),sorted(alerts)
 
 
+def summary_fresh(stamp,now):
+    return type(stamp) is int and -5000<=now-stamp<=120000
+
+
 class SessionView:
     # Presentation only. Never infer a fill from a disappearing order.
     def __init__(self,mode):
@@ -133,10 +137,12 @@ class SessionView:
         self.note='Oturum doğrulanıyor'
         self.deadline=0
         self.stage='start'
+        self.observed=None
         self.history=[]
 
-    def accept(self,event,stamp):
+    def accept(self,event,stamp,observed=None):
         stage,note,due=event
+        self.observed=observed
         self.stage,self.note,self.deadline=stage,note,due
         self.scans+=int(stage=='scan')
         self.targets+=int(stage=='Hedef')
@@ -156,6 +162,11 @@ class SessionView:
         else:self.note='Oturum tamamlandı • Yeni alım kapalı'
         self.stage='done'
 
+    def delayed(self,now):
+        if self.stage=='done':return False
+        if self.deadline:return now>self.deadline+30
+        return self.observed is not None and now-self.observed>90
+
     def lines(self,now,stopping=False):
         head='Son oturum' if self.stage=='done' else self.mode
         if self.mode=='Yalnızca takip':
@@ -164,6 +175,7 @@ class SessionView:
             head+=f'   /   {self.scans} tarama   •   {self.targets} hedef'
         note=self.note
         if stopping:note='Durdurma istendi • Yeni alım kapalı'
+        elif self.delayed(now):note='Yanıt gecikti • Son durum doğrulanamadı'
         elif self.deadline:
             left=max(0,int(self.deadline-now+.999))
             action='Kontrol' if self.stage=='open' else 'Tarama'

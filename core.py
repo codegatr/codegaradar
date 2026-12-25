@@ -359,6 +359,7 @@ def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=Fal
         out.put(('trade',f'ETKİN   •   {free:.2f} USDT serbest   •   Sinyal bekleniyor'))
         count=0
         last=None
+        sent_close={}  # Session-local high water mark per symbol, including unfilled FOKs.
         while (continuous or count<max_orders) and not event.is_set():
             if continuous and count:
                 if lock.exists():raise ValueError('Önceki emir kaydı var. Yeni alım durdu.')
@@ -372,11 +373,19 @@ def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=Fal
                 if event.wait(60):return
                 continue
             rotate=False
-            checked=0
+            checked=skipped=0
             waiting='Önceki parite hariç uygun sinyal yok' if last else 'Uygun sinyal yok'
             for row in ranked_signals(rows):
                 if event.is_set():return
-                if row[0]==last or row[5]!='İzle':continue
+                if row[5]!='İzle':continue
+                if continuous:
+                    closed=row[-1][-1][6]
+                    if type(closed)!=int or closed<=0:
+                        raise ValueError('API • Mum zamanı doğrulanamadı.')
+                    if closed<=sent_close.get(row[0],0):
+                        skipped+=1
+                        continue
+                if row[0]==last:continue
                 checked+=1
                 cycle_event(out,'candidate',row[0]+' • Giriş koşulları denetleniyor')
                 active=execute(keys,row,event,amount,universe=rows,quick=quick)
@@ -385,6 +394,7 @@ def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=Fal
                     continue
                 count+=1
                 last=active[0]
+                if continuous:sent_close[last]=closed
                 cycle_event(out,'sent',last+' • Emir sonucu bekleniyor')
                 out.put(('trade',last+' gönderildi • Çıkışlar doğrulanıyor'))
                 while True:
@@ -412,6 +422,8 @@ def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=Fal
             if rotate:
                 out.put(('trade',f'{count}. hedef doldu • Diğer pariteler yeniden taranıyor'))
                 continue
+            if skipped:
+                waiting=(waiting+' • ' if checked else '')+f'{skipped} eski sinyal atlandı'
             cycle_event(out,'wait',waiting,60)
             if event.wait(60):return
     except Exception as e:

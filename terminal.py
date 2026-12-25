@@ -1765,7 +1765,9 @@ class Terminal(QWidget):
         if data:
             _,rows,warnings=data
             active=[r for r in rows if r['active']]
-            if not warnings:
+            if not insights.summary_fresh(data[0],int(time.time()*1000)):
+                note='24 saatlik rapor eski • Güncel sonuç bekleniyor'
+            elif not warnings:
                 values=[sum(r['net'] for r in rows) if rows else None,sum(r['mark'] for r in active) if active and all(r['mark'] is not None for r in active) else None]
                 note=('USDT   •   '+str(sum(r['net']>0 for r in rows))+' kârlı   /   '+str(sum(r['net']<0 for r in rows))+' zararlı') if rows else 'Son 24 saatte kayıtlı işlem yok.'
             else:note='Eksik veri   •   Raporlar bölümünü kontrol edin.'
@@ -1834,7 +1836,8 @@ class Terminal(QWidget):
         self.notice.setText('Emir kaydı sorgulanıyor…' if existing else 'Oturum doğrulanıyor…')
         continuous=self.loopmode.isChecked() and not existing
         self.cycle=insights.SessionView('Yalnızca takip' if existing else 'Sürekli' if continuous else f'Standart • En çok {n} alım')
-        self.draw_cycle(time.monotonic())
+        self.cycle.observed=time.monotonic()
+        self.draw_cycle(self.cycle.observed)
         self.titleinfo()
         def run():
             try:
@@ -1935,6 +1938,10 @@ class Terminal(QWidget):
         head,note,last=self.cycle.lines(now,self.trading and self.stop.is_set())
         self.cyclehead.setText(head)
         self.cyclenote.setText(note)
+        delayed=self.cycle.delayed(now) and not self.stop.is_set()
+        if self.cyclenote.property('late')!=delayed:
+            self.cyclenote.setProperty('late',delayed)
+            self.cyclenote.setStyleSheet('color:'+(G if delayed else T))
         self.cyclelast.setText('Son sonuç   /   '+last if last else '')
         self.cyclelast.setVisible(bool(last))
         self.cyclebox.setToolTip('\n'.join(t+'   '+msg for t,msg in self.cycle.history))
@@ -2058,7 +2065,7 @@ class Terminal(QWidget):
                     self.stopstamp=0
                     state=sorted((r.get('symbol'),r.get('orderId'),r.get('executedQty')) for r in data)
                     if not msg and getattr(self,'orderstate',state)!=state:
-                        self.period=None;self.nextsummary=0;self.draw_session()
+                        self.period=self.summarydata=None;self.nextsummary=0;self.render_summary()
                     if not msg:self.orderstate=state
                     self.openstamp=now if not msg else 0
                     offline=not C.vault.exists() and not self.testmode
@@ -2086,7 +2093,7 @@ class Terminal(QWidget):
             elif kind=='retrywatch':
                 self.recheck=now+60
             elif kind=='cycle':
-                if self.cycle:self.cycle.accept(v,stamp)
+                if self.cycle:self.cycle.accept(v,stamp,now)
             elif kind=='tradeerror':
                 self.lastfailure='Bakiye yetersiz. Spot kilitlerini ve Earn aboneliğini kontrol edin.' if self.cfg.get('hide') and 'Bakiye yetersiz' in v else v
                 self.notice.setText(self.lastfailure);self.foot.setText(self.lastfailure)
