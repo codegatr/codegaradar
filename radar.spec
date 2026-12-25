@@ -22,7 +22,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='CODEGA-RADAR-BOT-4.11.0',
+    name='CODEGA-RADAR-BOT-4.12.0',
     version='version.txt',
     icon='codega.ico',
     debug=False,

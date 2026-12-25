@@ -122,3 +122,50 @@ class StopMonitor:
                 alerts.append(item)
                 self.warned.add(key)
         return sorted(fresh),sorted(alerts)
+
+
+class SessionView:
+    # Presentation only. Never infer a fill from a disappearing order.
+    def __init__(self,mode):
+        self.mode=mode
+        self.scans=self.targets=0
+        self.last=''
+        self.note='Oturum doğrulanıyor'
+        self.deadline=0
+        self.stage='start'
+        self.history=[]
+
+    def accept(self,event,stamp):
+        stage,note,due=event
+        self.stage,self.note,self.deadline=stage,note,due
+        self.scans+=int(stage=='scan')
+        self.targets+=int(stage=='Hedef')
+        if stage in ('Hedef','Stop','Boş'):
+            self.last=note+' • '+stamp
+        if not self.history or self.history[-1][1]!=note:
+            self.history.append((stamp,note))
+            del self.history[:-8]
+
+    def finish(self,failed,stopped):
+        self.deadline=0
+        if failed:self.note='Doğrulama veya işlem hatası • Yeni alım kapalı'
+        elif stopped:self.note='Kullanıcı durdurdu • Yeni alım kapalı'
+        elif self.stage=='Stop':self.note='Stop gerçekleşti • Oturum kapandı'
+        elif self.mode=='Yalnızca takip':self.note='Takip tamamlandı • Yeni alım için oturum başlatın'
+        elif self.stage=='Hedef':self.note='Alım sınırına ulaşıldı • Oturum tamamlandı'
+        else:self.note='Oturum tamamlandı • Yeni alım kapalı'
+        self.stage='done'
+
+    def lines(self,now,stopping=False):
+        head='Son oturum' if self.stage=='done' else self.mode
+        if self.mode=='Yalnızca takip':
+            head+='   /   Yeni alım kapalı'
+        else:
+            head+=f'   /   {self.scans} tarama   •   {self.targets} hedef'
+        note=self.note
+        if stopping:note='Durdurma istendi • Yeni alım kapalı'
+        elif self.deadline:
+            left=max(0,int(self.deadline-now+.999))
+            action='Kontrol' if self.stage=='open' else 'Tarama'
+            note+=f'   /   {action} ~{left} sn' if left else '   /   Yanıt bekleniyor'
+        return head,note,self.last

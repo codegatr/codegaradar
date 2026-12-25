@@ -1290,6 +1290,7 @@ class Terminal(QWidget):
         row(right,*self.tabs)
         self.openbtn=btn('Spot emirleri sorgulanıyor…',self.showopen)
         right.addWidget(self.openbtn)
+        self.stophint=''
         self.stopwatch=insights.StopMonitor()
         self.stopline=label('',12,G,True);self.stopline.setWordWrap(True)
         self.stopline.hide();right.addWidget(self.stopline)
@@ -1311,6 +1312,16 @@ class Terminal(QWidget):
             col.addWidget(label(title,12,SUB))
             value=label('—',19,T,True);col.addWidget(value);self.figures.append(value)
         self.summarynote=label('',11,SUB);self.summarynote.setWordWrap(True);overview.addWidget(self.summarynote)
+        self.cycle=None
+        panel=card(l,0,10)
+        self.cyclebox=panel.parentWidget()
+        self.cyclebox.hide()
+        self.cyclehead=label('',13,A,True)
+        self.cyclenote=label('',12,T)
+        self.cyclelast=label('',12,SUB)
+        for field in (self.cyclehead,self.cyclenote,self.cyclelast):
+            field.setWordWrap(True)
+            panel.addWidget(field)
         self.riskline=label('',12,G,True);self.riskline.setWordWrap(True);l.addWidget(self.riskline)
         self.planbox=card(l,0,10)
         self.planbox.parentWidget().setStyleSheet('QFrame#panel{background:#112339;border:1px solid #25425a;border-radius:10px}')
@@ -1594,6 +1605,7 @@ class Terminal(QWidget):
         for k,b in enumerate(self.tabs):b.setStyleSheet('background:#183e40;color:#52efc1;border-color:#28625e' if i==k else '')
     def show_stops(self):
         watch=self.stopwatch
+        self.stophint=''
         if not watch.orders:
             self.stopline.hide()
             return
@@ -1605,6 +1617,8 @@ class Terminal(QWidget):
             self.stopline.setStyleSheet('color:'+G)
             return
         gap,symbol,price,stop=fresh[0]
+        if not self.cfg.get('hide'):
+            self.stophint=f'   |   Stop mesafesi %{gap:.3f}'
         extra='   •   Eksik fiyat' if len(fresh)<len(watch.orders) else ''
         text='Stop seviyesi görüldü • Emirleri kontrol edin' if gap<=0 else f'Stopa mesafe %{gap:.3f}'
         self.stopline.setText(f'{symbol}   •   {text}'+extra)
@@ -1819,6 +1833,8 @@ class Terminal(QWidget):
         n=int(self.orders.currentText());amount=self.amount.currentText();existing=self.recovering;quick=self.netexit.isChecked()
         self.notice.setText('Emir kaydı sorgulanıyor…' if existing else 'Oturum doğrulanıyor…')
         continuous=self.loopmode.isChecked() and not existing
+        self.cycle=insights.SessionView('Yalnızca takip' if existing else 'Sürekli' if continuous else f'Standart • En çok {n} alım')
+        self.draw_cycle(time.monotonic())
         self.titleinfo()
         def run():
             try:
@@ -1913,8 +1929,18 @@ class Terminal(QWidget):
             def notify(*progress):
                 self.bus.put(('update_progress',progress,0))
             self.launch('update',lambda:(updater.cached(directory) if first else None) or updater.check(directory,notify=notify))
+    def draw_cycle(self,now):
+        if not self.cycle:return
+        self.cyclebox.show()
+        head,note,last=self.cycle.lines(now,self.trading and self.stop.is_set())
+        self.cyclehead.setText(head)
+        self.cyclenote.setText(note)
+        self.cyclelast.setText('Son sonuç   /   '+last if last else '')
+        self.cyclelast.setVisible(bool(last))
+        self.cyclebox.setToolTip('\n'.join(t+'   '+msg for t,msg in self.cycle.history))
+
     def titleinfo(self):
-        self.setWindowTitle(updater.BRAND+' '+updater.CURRENT+'   /   Binance Spot Radar'+('   |   Yalnızca takip' if self.recovering else '   |   Sürekli' if self.trading and self.loopmode.isChecked() and not self.stop.is_set() else '')+self.orderhint+'    •    '+self.scanstamp)
+        self.setWindowTitle(updater.BRAND+' '+updater.CURRENT+'   /   Binance Spot Radar'+('   |   Yalnızca takip' if self.recovering else '   |   Sürekli' if self.trading and self.loopmode.isChecked() and not self.stop.is_set() else '')+self.orderhint+('' if self.cfg.get('hide') else self.stophint)+'    •    '+self.scanstamp)
     def step(self):
         now=time.monotonic()
         deadline=now+.035
@@ -2027,6 +2053,7 @@ class Terminal(QWidget):
                 if history:self.nextorders=now+(90 if msg else 30)
                 else:
                     self.nextopen=now+(90 if msg else 15)
+                    self.stophint=''
                     self.stopwatch.accept(None if msg else data,time.time())
                     self.stopstamp=0
                     state=sorted((r.get('symbol'),r.get('orderId'),r.get('executedQty')) for r in data)
@@ -2058,6 +2085,8 @@ class Terminal(QWidget):
                 self.keystatus.setText('Şifreli kayıt bulundu' if C.vault.exists() else 'Kayıt bulunamadı');self.again();self.guard()
             elif kind=='retrywatch':
                 self.recheck=now+60
+            elif kind=='cycle':
+                if self.cycle:self.cycle.accept(v,stamp)
             elif kind=='tradeerror':
                 self.lastfailure='Bakiye yetersiz. Spot kilitlerini ve Earn aboneliğini kontrol edin.' if self.cfg.get('hide') and 'Bakiye yetersiz' in v else v
                 self.notice.setText(self.lastfailure);self.foot.setText(self.lastfailure)
@@ -2067,6 +2096,7 @@ class Terminal(QWidget):
                 self.notice.setText(msg);self.foot.setText('Oturum açık   •   Binance Spot')
                 if self.recovering:self.titleinfo()
             elif kind=='done':
+                if self.cycle:self.cycle.finish(bool(self.lastfailure),self.stop.is_set())
                 if not self.lastfailure:self.foot.setText(self.notice.text())
                 self.nextopen=self.nextsummary=0
                 self.trading=False;self.recovering=False
@@ -2075,6 +2105,7 @@ class Terminal(QWidget):
                     self.loopmode.setChecked(False)
                     self.lastfailure=failure
                 self.titleinfo();self.stack.widget(2).setEnabled(True);self.testbtn.setEnabled(True);self.guard()
+        self.draw_cycle(now)
         self.clock.setText(time.strftime('%d.%m.%Y    %H:%M:%S'))
         self.updates(now)
         if self.retiring:return
@@ -2095,10 +2126,13 @@ class Terminal(QWidget):
             self.guard()
         if now>=self.stopstamp:
             self.stopstamp=now+2
+            oldhint=self.stophint
             try:self.show_stops()
             except Exception:
                 self.stopline.setText('Stop mesafesi doğrulanamadı.')
                 self.stopline.show()
+                self.stophint=''
+            if oldhint!=self.stophint:self.titleinfo()
         if self.openstamp and now-self.openstamp>40:
             self.openstamp=0;self.openbtn.setText('Emir verisi eski • Yenile')
             self.orderhint='   |   Emir verisi eski';self.titleinfo()
@@ -2149,7 +2183,7 @@ class Terminal(QWidget):
 class TradeBus:
     def __init__(self,b):self.b=b
     def put(self,data):
-        if data[0]=='fill':self.b.put(('fill',data[1],0));return
+        if data[0] in ('fill','cycle'):self.b.put((data[0],data[1],0));return
         if data[0]!='done':self.b.put(('tradeerror' if data[0]=='error' else 'trade',data[1],0))
 def friendly(e):
     if type(e)==ValueError and str(e).startswith(('Binance hata','Spot işlem','API ','Secret Key','İki alan','Çıkış','Önceki','Emir ')):return str(e)
@@ -2178,6 +2212,7 @@ def resume(keys,bus,stop):
     while not stop.is_set():
         state=C.status(keys,(sym,ids),TradeBus(bus).put)
         if state=='Açık':
+            C.cycle_event(TradeBus(bus),'open',sym+' • Hedeften sonra yeni alım açılmayacak',45)
             bus.put(('trade',sym+' • İki satış açık. Yalnızca takip.',0))
             if stop.wait(45):return
         else:
@@ -2185,6 +2220,7 @@ def resume(keys,bus,stop):
                 if not C.lock.exists() or C.lock.read_bytes()!=raw:raise ValueError('Emir kaydı değişti')
                 C.log(sym+' '+state+' (doğrulandı)')
                 C.lock.unlink()
+            C.cycle_event(TradeBus(bus),state,sym+' • '+state)
             bus.put(('trade',sym+' • '+state+' • Oturum sona erdi.',0));return
 
 if __name__=='__main__':

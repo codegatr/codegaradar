@@ -347,6 +347,10 @@ def status(keys,active,notify=None,*,strict=False):
         if all(x['status'] in ('NEW','PARTIALLY_FILLED') for x in sells):return 'Açık'
     raise ValueError('Çıkış emirlerini hemen kontrol edin')
 
+def cycle_event(out,stage,note,delay=0):
+    out.put(('cycle',(stage,note,time.monotonic()+delay if delay else 0)))
+
+
 def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=False):
     try:
         if max_orders not in (1,2) or lock.exists():raise ValueError('Önceki emri kontrol edin')
@@ -359,41 +363,56 @@ def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=Fal
             if continuous and count:
                 if lock.exists():raise ValueError('Önceki emir kaydı var. Yeni alım durdu.')
                 require_entry()
+            cycle_event(out,'scan','Güncel pariteler sıralanıyor')
             _,rows=scan()
             passed,reason=market_gate(rows)
             out.put(('trade','Piyasa filtresi • '+reason))
             if not passed:
+                cycle_event(out,'filter',reason,60)
                 if event.wait(60):return
                 continue
             rotate=False
+            checked=0
+            waiting='Önceki parite hariç uygun sinyal yok' if last else 'Uygun sinyal yok'
             for row in ranked_signals(rows):
                 if event.is_set():return
                 if row[0]==last or row[5]!='İzle':continue
+                checked+=1
+                cycle_event(out,'candidate',row[0]+' • Giriş koşulları denetleniyor')
                 active=execute(keys,row,event,amount,universe=rows,quick=quick)
-                if not active:continue
+                if not active:
+                    waiting=f'{checked} aday incelendi • Emir koşulları sağlanmadı'
+                    continue
                 count+=1
                 last=active[0]
+                cycle_event(out,'sent',last+' • Emir sonucu bekleniyor')
                 out.put(('trade',last+' gönderildi • Çıkışlar doğrulanıyor'))
                 while True:
                     time.sleep(3)
                     state=status(keys,active,out.put,strict=continuous)
                     if state!='Açık':break
                     out.put(('trade',last+' • İki satış emri açık • Yeni alım beklemede'))
+                    follow=continuous or count<max_orders
+                    cycle_event(out,'open',last+(' • Hedef dolarsa tekrar taranacak' if follow else ' • Son alım, satıştan sonra oturum bitecek'),15 if quick else 45)
                     time.sleep(12 if quick else 42)
                 with transition:
                     log(last+' '+state)
                     lock.unlink()
+                cycle_event(out,state,last+' • '+state)
                 out.put(('trade',last+' • '+state))
                 if state=='Boş' and continuous:
                     count-=1
+                    waiting='Alım dolmadı'
                     out.put(('trade','Alım dolmadı • 60 saniye sonra yeniden taranacak'))
                     break
                 if state!='Hedef' or (not continuous and count>=max_orders):return
+                waiting='Hedef tamamlandı'
                 rotate=continuous or quick
                 break
             if rotate:
                 out.put(('trade',f'{count}. hedef doldu • Diğer pariteler yeniden taranıyor'))
                 continue
+            cycle_event(out,'wait',waiting,60)
             if event.wait(60):return
     except Exception as e:
         msg=str(e) if type(e)==ValueError and str(e).startswith(('API •','Binance hata','Spot işlem','Önceki','Çıkış','Bağlantı')) else 'Bağlantı veya emir hatası'

@@ -363,6 +363,67 @@ class QuickTests(unittest.TestCase):
             self.assertTrue(w.orders.isEnabled())
             w.deleteLater()
 
+    def test_session_target_and_stop_history(self):
+        import insights
+        view=insights.SessionView('Sürekli')
+        events=self.run_sequence(['Açık','Hedef','Hedef','Stop'])[-1]
+        for kind,data in events:
+            if kind=='cycle':view.accept(data,'12:19:00')
+        view.finish(False,False)
+        self.assertEqual((view.scans,view.targets),(3,2))
+        self.assertEqual(len(view.history),8)
+        head,note,last=view.lines(1)
+        self.assertIn('Son oturum',head)
+        self.assertIn('Stop',note)
+        self.assertIn('ABCUSDT',last)
+
+    def test_session_timer_does_not_infer_trade(self):
+        import insights
+        view=insights.SessionView('Yalnızca takip')
+        view.accept(('open','TESTUSDT',145),'14:10:00')
+        self.assertIn('45 sn',view.lines(100)[1])
+        self.assertIn('Yanıt',view.lines(146)[1])
+        self.assertIn('kapalı',view.lines(146)[0])
+        self.assertEqual(view.targets,0)
+        self.assertNotIn('sn',view.lines(101,True)[1])
+        view.accept(('Hedef','TESTUSDT • Hedef',0),'14:11:00')
+        view.finish(False,False)
+        self.assertIn('oturum başlatın',view.lines(150)[1])
+
+    def test_session_failures(self):
+        import insights
+        for failed,stopped,key in [(True,False,'hatası'),(False,True,'durdurdu')]:
+            view=insights.SessionView('Sürekli')
+            view.accept(('filter','Piyasa bekliyor',300),'13:00:00')
+            view.finish(failed,stopped)
+            self.assertIn(key,view.lines(290)[1])
+            self.assertNotIn('sn',view.lines(290)[1])
+
+    def test_session_bus_is_separate(self):
+        import queue,terminal as t
+        bus=queue.Queue()
+        t.C.cycle_event(t.TradeBus(bus),'scan','Tarama')
+        self.assertEqual(bus.get_nowait(),('cycle',('scan','Tarama',0),0))
+
+    def test_stop_title_privacy_and_expiry(self):
+        import terminal as t,sys,time
+        app=t.QApplication.instance() or t.QApplication([])
+        with TemporaryDirectory() as tmp,patch.object(t.C,'folder',Path(tmp)),patch.object(t.C,'lock',Path(tmp)/'plan'),patch.object(t.C,'vault',Path(tmp)/'empty'),patch.object(t.C,'legacy',return_value=False),patch.object(sys,'argv',['app','--test']):
+            w=t.Terminal();w.timer.stop()
+            w.stopwatch.accept([dict(side='SELL',type='STOP_LOSS',status='NEW',stopPrice='100',orderId=1,symbol='AUSDT')],time.time())
+            w.feed.snap=[{'AUSDT':(time.time(),0,100.4)}]
+            w.tick={'AUSDT':True}
+            w.cfg['hide']=False
+            w.show_stops();w.titleinfo()
+            self.assertIn('Stop mesafesi %0.400',w.windowTitle())
+            w.cfg['hide']=True;w.titleinfo()
+            self.assertNotIn('Stop mesafesi',w.windowTitle())
+            w.cfg['hide']=False
+            w.stopwatch.observed-=50
+            w.show_stops();w.titleinfo()
+            self.assertNotIn('Stop mesafesi',w.windowTitle())
+            w.deleteLater()
+
     def test_exit_variants(self):
         import lab
         book=lab.Quick()
