@@ -38,3 +38,38 @@ def checks(sample,spread):
         ('50 ≤ RSI < 70',f'{rsi:.1f}',50<=rsi<70),
         ('Hacim   ≥ 1,5×',f'{vol:.2f}×',vol>=1.5),
         ('Makas   ≤ %0,15','—' if spread is None else percent(spread),None if spread is None else spread<=D('.15'))]
+
+def week(symbols,api,progress=lambda msg:None):
+    """Compare fixed signal variants on consecutive independent 4d and 3d windows."""
+    from lab import STEP,split_test
+    import threading
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    symbols=list(dict.fromkeys(s for s in symbols if s.endswith('USDT')))[:55]
+    if len(symbols)<30:raise ValueError('En az 30 USDT paritesi gerekli. Yeni taramayı bekleyin.')
+    end=int(api.get('time')['serverTime'])//STEP*STEP-1
+    size=120+7*96
+    stop=threading.Event()
+    def load(symbol):
+        if stop.is_set():return
+        try:
+            bars=api.get('klines',symbol=symbol,interval='15m',limit=size,endTime=end)
+            if len(bars)!=size:return
+            for k,b in enumerate(bars):
+                close=end-(size-1-k)*STEP
+                if b[6]!=close or b[0]!=close-STEP+1:return
+                op,h,l,c=map(float,b[1:5])
+                if not (0<l<=min(op,c)<=max(op,c)<=h<float('inf') and 0<=float(b[7])<float('inf')):return
+            return bars
+        except api.Slow:
+            stop.set()
+            raise
+        except (ValueError,IndexError,TypeError,KeyError,OSError):return
+    data={}
+    with ThreadPoolExecutor(3) as pool:
+        futures={pool.submit(load,s):s for s in symbols}
+        for i,f in enumerate(as_completed(futures),1):
+            bars=f.result()
+            if bars:data[futures[f]]=bars
+            progress(f'Mumlar alınıyor   {i} / {len(symbols)}')
+    if len(data)<30:raise ValueError('Kesintisiz 7 günlük verisi olan 30 parite bulunamadı.')
+    return split_test(data,api.analyse,progress)

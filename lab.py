@@ -171,3 +171,46 @@ def replay(rows,analyse):
                 op,hi,lo,close=[float(x)*.9995 for x in bar[1:5]]
                 lab.mark(i,a,bar[6],close,lo,hi,opening=op)
     return lab
+
+def split_test(data,analyse,progress):
+    train,test=Lab(),Lab()
+    for j in range(120,120+7*96):
+        if (j-120)%96==0:progress(f'Sinyaller hesaplanıyor   {(j-120)//96+1} / 7 gün')
+        picks=[]
+        rising=0
+        for symbol,b in data.items():
+            prev=b[j-1]
+            price=float(prev[4])
+            rising+=price>float(b[j-5][4])
+            try:label,_,rsi,vol,*_=analyse(b[j-120:j])
+            except (ZeroDivisionError,ValueError):continue
+            if label=='İzle':
+                picks.append(dict(symbol=symbol,close=price,bar=prev[6],rsi=rsi,volume=vol,ref=price))
+        if rising*5<len(data)*3:picks.clear()
+        picks.sort(key=lambda s:(-s['volume'],s['symbol']))
+        book=train if j<120+4*96 else test
+        for i,a in enumerate(book.accounts):
+            if not a['pos']:
+                for s in picks:
+                    bar=data[s['symbol']][j]
+                    if book.enter(i,a,s,float(bar[1])*1.0005,bar[0]):break
+            if a['pos']:
+                bar=data[a['pos']['symbol']][j]
+                op,hi,lo,close=[float(x)*.9995 for x in bar[1:5]]
+                book.mark(i,a,bar[6],close,lo,hi,opening=op)
+    bars=next(iter(data.values()))
+    return dict(count=len(data),start=bars[120][0],split=bars[120+4*96][0],end=bars[-1][6],
+                train=train.accounts,test=test.accounts)
+
+def total(a):
+    return a['net']+a['mark']
+
+def leader(result):
+    eligible=[i for i,a in enumerate(result['train']) if a['closed'] and total(a)>0]
+    return max(eligible,key=lambda i:total(result['train'][i]),default=None)
+
+def stressed(a):
+    # Fixed fill times and quantities. Reprice each side with one extra SLIP.
+    bought=STAKE*(a['closed']+int(bool(a['pos'])))*(1+FEE)
+    sold=bought+total(a)
+    return total(a)-SLIP*(bought/(1+SLIP)+sold/(1-SLIP))

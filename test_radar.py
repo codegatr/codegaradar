@@ -7,6 +7,43 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import updater as u
 from terminal import progress
 
+class WeekTests(unittest.TestCase):
+    def test_gaps_and_duplicates(self):
+        import insights,core,lab
+        from unittest.mock import Mock
+        api=Mock(Slow=core.Slow)
+        bars=[[j*lab.STEP,1,1,1,1,0,(j+1)*lab.STEP-1,1] for j in range(792)]
+        bars[2][6]-=1
+        api.get.side_effect=lambda path,**kw:dict(serverTime=792*lab.STEP) if path=='time' else bars
+        with self.assertRaises(ValueError):insights.week(['AUSDT']*40,api)
+        api.get.assert_not_called()
+        with self.assertRaises(ValueError):insights.week([str(j)+'USDT' for j in range(30)],api)
+        api.analyse.assert_not_called()
+
+    def test_independent_windows(self):
+        import lab
+        bars=[[j*lab.STEP,1+j*.0001,1.1,.999+j*.0001,1+j*.0001,0,(j+1)*lab.STEP-1,1] for j in range(792)]
+        def analyse(b):
+            self.assertEqual(len(b),120)
+            return ('İzle' if b[-1] is bars[502] else '—',1,58,3)
+        r=lab.split_test({'AUSDT':bars},analyse,lambda m:None)
+        self.assertEqual(r['train'][0]['closed'],1)
+        self.assertEqual(r['test'][0],lab.blank())
+        self.assertEqual(r['split'],504*lab.STEP)
+        self.assertEqual(lab.leader(r),0)
+        r['test'][1]['net']=999
+        self.assertEqual(lab.leader(r),0)
+
+    def test_extra_cost_for_open_and_closed(self):
+        import lab
+        a=lab.blank()
+        self.assertEqual(lab.stressed(a),0)
+        a.update(closed=1,net=.2)
+        self.assertTrue(.192<lab.stressed(a)<.194)
+        a.update(pos={'symbol':'TEST'},mark=-.2)
+        self.assertTrue(-.015<lab.stressed(a)<-.013)
+
+
 class WalletTests(unittest.TestCase):
     def test_spot_totals(self):
         import wallet as w,universe

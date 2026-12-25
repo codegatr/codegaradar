@@ -602,6 +602,62 @@ class FillAlerts:
         self.pending.append(dict(demo=True,side='BUY',symbol='BTCUSDT',executedQty='0.001',cummulativeQuoteQty='50'))
         if self.popup is None:self.advance()
 
+class WeekWindow(QWidget):
+    def __init__(self,owner):
+        super().__init__(owner,Qt.Window)
+        self.owner=owner
+        self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground)
+        self.setWindowTitle(updater.BRAND+'   /   7 günlük karşılaştırma')
+        self.setMinimumSize(990,550);self.resize(1100,610)
+        root=box(self,gap=14,m=20)
+        self.run=btn('Yeniden hesapla',self.start,'main')
+        row(root,Mark(),label('7 günlük karşılaştırma',22,T,True),None,label('SANAL   /   USDT',12,A,True),self.run)
+        self.status=label('',13,SUB);root.addWidget(self.status)
+        panel=card(root,pad=14)
+        self.summary=label('',16,T,True);self.summary.setWordWrap(True);panel.addWidget(self.summary)
+        self.period=label('',13,SUB);panel.addWidget(self.period)
+        self.tbl=table(['Strateji','İlk 4 gün ≈','Kapanan¹','Son 3 gün ≈','Kapanan²','Ek kayma ≈','Düşüş²','Son pozisyon'])
+        self.tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents)
+        root.addWidget(self.tbl,1)
+        for line in [
+            '¹ İlk dört gün seçim için, ² son üç gün bağımsız kontrol için kullanılır. Her dönem 30 USDT ile başlar. İşlem başına 7 USDT.',
+            'K/Z açık işlemin tahmini çıkışını içerir. Ek kayma sütunu aynı işlemlerde her yönde %0,05 yerine %0,10 kayma ile net sonucu gösterir.',
+            'Her yönde %0,10 komisyon ve yarım makas %0,05. Paritelerin en az %60’ı son saatte yükselmiş olmalı. Aynı mumda stop önce sayılır.',
+            'Bugünkü pariteler geçmişi temsil etmeyebilir. Modeller hacme göre sıralanmış sinyalleri kullanır. Sonuçlar canlı emirleri değiştirmez.']:
+            note=label(line,12,SUB);note.setWordWrap(True);root.addWidget(note)
+        self.q=queue.Queue()
+        self.timer=QTimer(self);self.timer.timeout.connect(self.poll)
+        self.start()
+    def start(self):
+        if self.timer.isActive():return
+        symbols=[r[0] for r in self.owner.strategy]
+        self.run.setEnabled(False);self.timer.start(150)
+        self.summary.setText('Kapalı 15 dakikalık mumlar kontrol ediliyor…')
+        self.period.setText('');self.status.setText('Binance Spot verisi bekleniyor…');fill(self.tbl,[])
+        q=self.q
+        def worker():
+            try:q.put(('ok',insights.week(symbols,C,lambda msg:q.put(('progress',msg)))))
+            except C.Slow:q.put(('error','Binance sorgu sınırı. Daha sonra tekrar deneyin.'))
+            except ValueError as e:q.put(('error',str(e) if str(e).startswith(('En az','Kesintisiz')) else 'Piyasa verisi doğrulanamadı.'))
+            except Exception:q.put(('error','Veri alınamadı. Bağlantıyı kontrol edin.'))
+        threading.Thread(target=worker,daemon=True).start()
+    def poll(self):
+        while not self.q.empty():
+            kind,r=self.q.get_nowait()
+            if kind=='progress':self.status.setText(r);continue
+            self.timer.stop();self.run.setEnabled(True)
+            if kind=='error':
+                self.summary.setText(r);self.status.setText('Test tamamlanamadı');return
+            self.status.setText(f"{r['count']} USDT paritesi   •   15 dk   •   120 mum hazırlık   •   672 mum test")
+            self.period.setText('TSİ    '+pnl.stamp(r['start'])+'    /    Kontrol başlangıcı '+pnl.stamp(r['split'])+'    /    Bitiş '+pnl.stamp(r['end']))
+            i=lab.leader(r)
+            self.summary.setText('İlk dönemde kârla öne çıkan bir model yok.' if i is None else
+                f"İlk dönem lideri   {lab.NAMES[i]}     •     Son 3 gün   {lab.total(r['test'][i]):+.4f} USDT     •     Ek kaymayla   {lab.stressed(r['test'][i]):+.4f} USDT")
+            def cash(x):return (f'{x:+.4f}',color(x))
+            fill(self.tbl,[[n,cash(lab.total(a)),str(a['closed']),cash(lab.total(b)),str(b['closed']),cash(lab.stressed(b)),f"%{b['dd']:.2f}",b['pos']['symbol'] if b['pos'] else '—']
+                           for n,a,b in zip(lab.NAMES,r['train'],r['test'])])
+
+
 class Comparison(QWidget):
     def __init__(self,owner):
         super().__init__(owner,Qt.Window)
@@ -610,9 +666,10 @@ class Comparison(QWidget):
         self.setWindowTitle(updater.BRAND+'   /   Strateji laboratuvarı')
         self.resize(1150,766);self.setMinimumSize(1010,640)
         root=box(self,gap=12,m=18)
+        self.weekwindow=None
         self.mode=combo(['Canlı deneme','Geçmiş mumlar'],'Canlı deneme')
         self.mode.setMinimumWidth(165)
-        row(root,Mark(),label('Strateji laboratuvarı',22,T,True),None,label('SANAL   /   EMİR GÖNDERMEZ',12,A,True),self.mode)
+        row(root,Mark(),label('Strateji laboratuvarı',22,T,True),None,label('SANAL   /   EMİR GÖNDERMEZ',12,A,True),btn('7 günlük test',self.showweek),self.mode)
         self.range=label('',13,SUB)
         root.addWidget(self.range)
         self.stats=table(['Strateji','Pozisyon','Kapanan','Başarı','Net K/Z','Açık ≈','Toplam ≈','En kötü','Düşüş','Ücret','Kayma'])
@@ -632,6 +689,10 @@ class Comparison(QWidget):
         root.addWidget(self.foot)
         self.mode.currentIndexChanged.connect(self.render)
         self.clock=QTimer(self);self.clock.timeout.connect(self.render);self.clock.start(3000)
+
+    def showweek(self):
+        if self.weekwindow is None:self.weekwindow=WeekWindow(self.owner)
+        self.weekwindow.showNormal();self.weekwindow.raise_();self.weekwindow.activateWindow()
 
     def render(self):
         if not self.isVisible():return
