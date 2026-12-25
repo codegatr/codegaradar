@@ -147,6 +147,91 @@ class StopMonitorTests(unittest.TestCase):
         self.assertTrue(self.prices(100)[1])
 
 
+class OpportunityTests(unittest.TestCase):
+    def setUp(self):
+        import opportunity
+        self.op=opportunity
+        self.m=opportunity.Opportunities()
+
+    def pulse(self,t,prices,waiting=None,delay=0):
+        rows=[(s,'USDT','Yukarı',p,.4,60,4,.01,50,900) for s,p in prices.items()]
+        quotes={s:(t-delay,p,p*1.0001) for s,p in prices.items()}
+        self.m.pulse(rows,quotes,t,waiting)
+
+    def test_capacity_and_reserved_cash(self):
+        prices={'AUSDT':10,'BUSDT':20,'CUSDT':30}
+        self.pulse(100000,prices)
+        self.assertEqual(self.m.events,[])
+        self.pulse(115000,prices)
+        self.assertEqual([len(b['pos']) for b in self.m.books],[1,2,1,2,0])
+        self.assertAlmostEqual(self.op.snapshot(self.m.books[1],115000)['cash'],30-14*1.001)
+        self.assertAlmostEqual(self.op.snapshot(self.m.books[2],115000)['cash'],30-14*1.001)
+        self.assertEqual(self.m.seen,3)
+        self.assertIsNone(self.op.snapshot(self.m.books[1],176000)['total'])
+
+    def test_emergency_gap_and_second_attribution(self):
+        self.pulse(100000,{'AUSDT':10,'BUSDT':20})
+        self.pulse(115000,{'AUSDT':10,'BUSDT':20})
+        self.pulse(130000,{'AUSDT':10.1,'BUSDT':19})
+        a=self.m.books[1]
+        self.assertEqual((a['closed'],a['secondary_count'],a['secondary_wins']),(2,1,0))
+        self.assertLess(a['secondary'],-.35)
+        self.assertAlmostEqual(a['net']-self.m.books[0]['net'],a['secondary'])
+        self.assertIn('AUSDT',self.m.books[3]['pos'])
+        self.pulse(145000,{'AUSDT':10.05})
+        self.assertFalse(self.m.books[3]['pos'])
+        self.assertEqual(self.m.events[0][3],'İz stop')
+
+    def test_no_lookahead_or_chase(self):
+        for delay,price in [(15000,10),(0,10.1),(31000,10)]:
+            self.setUp()
+            self.pulse(100000,{'AUSDT':10})
+            self.pulse(115000,{'AUSDT':price},delay=delay)
+            self.assertEqual(self.m.events,[])
+
+    def test_only_while_confirmed_and_distinct(self):
+        prices={'AUSDT':10,'BUSDT':20}
+        self.pulse(100000,prices,'AUSDT')
+        self.pulse(115000,prices,'AUSDT')
+        self.assertEqual(list(self.m.books[4]['pos']),['BUSDT'])
+        self.pulse(130000,{'BUSDT':21})
+        self.assertEqual(self.m.books[4]['closed'],1)
+        self.setUp()
+        self.pulse(100000,prices,'AUSDT')
+        self.pulse(115000,prices,None)
+        self.assertFalse(self.m.books[4]['pos'])
+
+    def test_two_stops_and_persistence(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/'paper.json'
+            self.m=self.op.Opportunities(path)
+            prices={'AUSDT':10,'BUSDT':20}
+            self.pulse(100000,prices)
+            self.pulse(115000,prices)
+            self.m=self.op.Opportunities(path)
+            self.pulse(130000,{'AUSDT':9,'BUSDT':19})
+            self.pulse(500000,prices)
+            self.pulse(515000,prices)
+            self.assertFalse(self.m.books[1]['pos'])
+            self.assertEqual(len(self.m.books[1]['stops']),2)
+            self.assertTrue(self.m.books[0]['pos'])
+            path.write_text('broken','utf8')
+            m=self.op.Opportunities(path);m.save()
+            self.assertTrue(m.error)
+            self.assertEqual(path.read_text('utf8'),'broken')
+
+    def test_slowdown_and_same_time(self):
+        for t,p in [(100000,10),(115000,10),(130000,10.2),(130000,9),(145000,10.19),(160000,10.18)]:
+            self.pulse(t,{'AUSDT':p})
+        self.assertEqual(self.m.events[0][3],'İvme zayıf')
+        self.assertGreater(self.m.books[3]['net'],self.m.books[0]['net'])
+
+    def test_no_exchange_import(self):
+        import ast
+        tree=ast.parse(Path(self.op.__file__).read_text('utf8'))
+        self.assertEqual({n.module if isinstance(n,ast.ImportFrom) else n.names[0].name for n in ast.walk(tree) if isinstance(n,(ast.Import,ast.ImportFrom))},{'json','math'})
+
+
 class QuickTests(unittest.TestCase):
     def rates(self):
         zero=dict(maker='0',taker='0',buyer='0',seller='0')

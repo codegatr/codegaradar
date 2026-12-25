@@ -1,4 +1,4 @@
-import insights,continuity,lab,universe,wallet
+import insights,continuity,lab,universe,wallet,opportunity
 from PySide6.QtWidgets import QSystemTrayIcon,QMenu,QGridLayout
 import pnl,csv
 from PySide6.QtWidgets import QFileDialog
@@ -795,14 +795,14 @@ class Comparison(QWidget):
         self.resize(1150,766);self.setMinimumSize(1010,640)
         root=box(self,gap=12,m=18)
         self.weekwindows={}
-        self.mode=combo(['Canlı deneme','Geçmiş mumlar','Kâr filtreleri','Çıkış testi'],'Çıkış testi')
+        self.mode=combo(['Canlı deneme','Geçmiş mumlar','Kâr filtreleri','Çıkış testi','Fırsat radarı'],'Fırsat radarı')
         self.mode.setMinimumWidth(165)
         row(root,Mark(),label('Strateji laboratuvarı',22,T,True),None,label('SANAL   /   EMİR GÖNDERMEZ',12,A,True),btn('7 günlük test',self.showweek),btn('30 günlük test',lambda:self.showweek(30)),self.mode)
         self.range=label('',13,SUB)
         root.addWidget(self.range)
         self.stats=table(['Strateji','Pozisyon','Kapanan','Başarı','Net K/Z','Açık ≈','Toplam ≈','En kötü','Düşüş','Ücret','Kayma'])
         self.normal_headers=self.stats.model().headers
-        self.stats.setFixedHeight(204)
+        self.stats.setFixedHeight(206)
         self.stats.setFont(fnt(12))
         root.addWidget(self.stats)
         notes=card(root,pad=11)
@@ -819,6 +819,16 @@ class Comparison(QWidget):
             'Dar makas ≤ %0,05   •   Fiyat sınırı, satış kotasyonunun son mum kapanışını en fazla %0,10 aşmasına izin verir.',
             'Fark = önlenen zarar − kaçan kâr. Yalnızca kapanışlar sayılır. Elenen işlem bitene kadar nakitte kalınır. Her yönde %0,10 ücret ve %0,05 kayma.']:
             x=label(msg,12,SUB);x.setWordWrap(True);trial.addWidget(x)
+        panel=card(root,pad=11)
+        self.rotateguide=panel.parentWidget()
+        self.edge=label('',14,T,True)
+        self.edge.setWordWrap(True);panel.addWidget(self.edge)
+        self.extra=label('',12,B,True)
+        self.extra.setWordWrap(True);panel.addWidget(self.extra)
+        self.bursts=label('',12,G);self.bursts.setWordWrap(True);panel.addWidget(self.bursts)
+        for msg in ('30 USDT / hesap   •   İki pozisyonda 7’şer USDT   •   Hızlı hedef net %0,10   •   Stop −%2   •   Her yönde %0,10 ücret ve %0,05 kayma.',
+                    'Dinamik model, hedef görüldükten sonra zirveden %0,4 geri çekilmede veya üst üste iki düşüşte çıkar. Fiyatlar örneklenir.'):
+            tip=label(msg,12,SUB);tip.setWordWrap(True);panel.addWidget(tip)
         row(root,label('Sanal işlem günlüğü',16,T,True),None,label('TSİ   /   USDT   •   Son 250 hareket',12,SUB))
         self.log=table(['Tarih ve saat','Strateji','Hareket','Parite','Fiyat','RSI','Hacim ×','Net K/Z'])
         self.normal_log=self.log.model().headers
@@ -837,13 +847,18 @@ class Comparison(QWidget):
     def render(self):
         if not self.isVisible():return
         matched=self.mode.currentIndex()==2
-        self.guide.setVisible(not matched)
+        rotate=self.mode.currentIndex()==4
+        self.rotateguide.setVisible(rotate)
+        self.guide.setVisible(not matched and not rotate)
         self.trialguide.setVisible(matched)
+        if rotate:
+            self.render_opportunity()
+            return
         if matched:
             self.render_matched()
             return
         self.stats.columns(self.normal_headers);self.log.columns(self.normal_log)
-        self.stats.horizontalHeader().setSectionResizeMode(0,QHeaderView.Stretch)
+        self.stats.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.foot.setText('Net K/Z kapanan işlemlerdir. Düşüş, ölçülen toplam değerin zirvesinden en büyük gerilemedir. Ücret ve kayma sonuca dahildir.')
         fast=self.mode.currentIndex()==3
         self.line1.setText('Aynı Radar sinyalleri   •   Brüt %4 ve iki masraf sonrası hedef   •   Her hesap tek pozisyon izler' if fast else 'Radar sinyali   /   Güçlü hacim ≥ 2,5×   /   Dengeli RSI 52–62     •     Her stratejide aynı anda tek pozisyon')
@@ -872,6 +887,38 @@ class Comparison(QWidget):
         fill(self.stats,lines)
         fill(self.log,[[pnl.stamp(ts)[0:5]+' '+pnl.stamp(ts)[-8:],name,(kind,R if kind=='Stop' else A if kind=='Hedef' else B),symbol,fmt(price),f'{rsi:.1f}',f'{vol:.2f}',money(net) if net is not None else '—'] for ts,name,kind,symbol,price,rsi,vol,net in (book.events if book else [])])
 
+    def render_opportunity(self):
+        trial=self.owner.opportunities
+        now=int(time.time()*1000)
+        fresh=trial.last and 0<=now-trial.last<=60000
+        period=(pnl.stamp(trial.started)+'   →   '+pnl.stamp(trial.last)) if trial.started else 'Fiyat bekleniyor'
+        self.range.setText(trial.error or f'{period}   •   {trial.seen} sinyal   •   '+('Piyasa örnekleri güncel' if fresh else 'Yeni ölçüm bekleniyor'))
+        self.stats.columns(['Model','Açık pariteler','Nakit','Kapanan','Kazanan','Net K/Z','Açık ≈','Toplam ≈','Düşüş','Ücret'])
+        for j in (0,1):self.stats.horizontalHeader().setSectionResizeMode(j,QHeaderView.ResizeToContents)
+        self.log.columns(['TSİ','Model','Parite','Hareket','Sıra','Fiyat','Artış %','Hız ×','Net K/Z'])
+        def money(v):return '—' if v is None else (f'{v:+.4f}',color(v))
+        lines=[]
+        totals=[]
+        for (name,*_),a in zip(opportunity.MODES,trial.books):
+            snap=opportunity.snapshot(a,now)
+            totals.append(snap['total'])
+            lines.append([name,' / '.join(a['pos']) or '—',f"{snap['cash']:.2f}",str(a['closed']),str(a['wins']),
+                money(a['net']) if a['closed'] else '—',money(snap['mark']) if a['pos'] else '—',
+                money(snap['total']) if a['closed'] or a['pos'] else '—',f"%{a['dd']:.2f}",f"{a['fees']:.4f}"])
+        fill(self.stats,lines)
+        def diff(i,j):
+            return '—' if totals[i] is None or totals[j] is None else f'{totals[i]-totals[j]:+.4f}'
+        if any(a['closed'] for a in trial.books):
+            self.edge.setText(f'Çift − tek 7   {diff(1,0)} USDT    •    Çift − tek 14   {diff(1,2)} USDT    •    Dinamik − çift   {diff(3,1)} USDT')
+        else:self.edge.setText('İlk kapanış bekleniyor. İlk dört sanal hesap aynı sinyalleri izliyor.')
+        a=trial.books[1]
+        self.extra.setText(f"Çift • 7   /   İkinci sırada açılanlar   •   {a['secondary_count']} kapanış   •   {a['secondary_wins']} kazanç   •   Net {a['secondary']:+.4f} USDT")
+        pending=[f'{s} +%{move:.2f} ({speed:.1f}×)' for s,ts,_,move,speed in trial.pending[:3] if 0<=now-ts<=60000]
+        self.bursts.setText('Yeni sinyaller   •   '+'   /   '.join(pending) if pending else 'USDT   •   40–85 sn içinde ≥ %0,30 artış, ≥ 30 işlem, ≥ 3× hız ve ≤ %0,15 makas aranıyor.')
+        fill(self.log,[[pnl.stamp(ts)[:5]+' '+pnl.stamp(ts)[-8:],name,s,reason,'2' if second else '1',fmt(price),f'{move:+.2f}',f'{speed:.1f}',money(net)]
+                        for ts,name,s,reason,second,price,move,speed,net in trial.events])
+        self.foot.setText('Emir beklerken   •   '+((trial.waiting+' satış stopu izlenirken diğer pariteler sanal olarak deneniyor.') if fresh and trial.waiting else 'Başka bir paritede alım denemek için açık satış stopu bekleniyor.'))
+
     def render_matched(self):
         m=self.owner.matched
         now=int(time.time()*1000)
@@ -880,6 +927,7 @@ class Comparison(QWidget):
         info=pnl.stamp(m.started)+'   →   '+pnl.stamp(m.last) if m.started else 'İlk fiyat bekleniyor'
         if m.last and not 0<=now-m.last<=60000:info+='   •   Fiyat verisi eski'
         self.range.setText(info+'   /   '+(m.error or m.status))
+        self.stats.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.stats.columns(['Kural','Pozisyon','Kapanan','Elenen','Net K/Z','Fark','Önlenen','Kaçan kâr','Ek kayma','Açık ≈','Düşüş'])
         self.stats.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents)
         self.log.columns(['TSİ','Hareket','Parite','Fiyat','Hacim ×','Makas %','Kapanışa %','Filtre','Net K/Z'])
@@ -1121,6 +1169,7 @@ class Terminal(QWidget):
         self.old=C.legacy();self.trading=False;self.recovering=False;self.stop=threading.Event();self.workid=0;self.selected='BTCUSDT'
         self.order={};self.selwatch=set(self.cfg.get('stars',[]));self.testmode='--test' in sys.argv
         self.lab=lab.Lab(None if self.testmode else C.folder/'sanal-v4.json')
+        self.opportunities=opportunity.Opportunities(None if self.testmode else C.folder/'firsat-v1.json')
         self.quicklab=lab.Quick(None if self.testmode else C.folder/'cikis-v1.json')
         self.matched=lab.Matched(None if self.testmode else C.folder/'filtre-v1.json')
         self.labwin=None;self.replay=None;self.labcount=0
@@ -1877,6 +1926,13 @@ class Terminal(QWidget):
                 if v:
                     try:self.lab.pulse(self.feed.lab_quotes,int(time.time()*1000))
                     except Exception:self.lab.error='Sanal fiyatlar işlenemedi.'
+                    try:
+                        observed=self.stopwatch.observed
+                        waiting=self.order.get('symbol')
+                        if observed is None or not 0<=time.time()-observed<=40 or not any(s==waiting for s,_ in self.stopwatch.orders):
+                            waiting=None
+                        self.opportunities.pulse(v,self.feed.lab_quotes,int(time.time()*1000),waiting)
+                    except Exception:self.opportunities.error='Fırsat verisi doğrulanamadı.'
                     try:self.quicklab.pulse(self.feed.lab_quotes,int(time.time()*1000))
                     except Exception:self.quicklab.error='Çıkış testi fiyatı işlenemedi.'
                     try:self.matched.pulse(self.feed.lab_quotes,int(time.time()*1000))
@@ -2042,6 +2098,7 @@ class Terminal(QWidget):
         self.lab.save()
         self.matched.save()
         self.quicklab.save()
+        self.opportunities.save()
         self.upcard.hide()
         if self.tray:self.tray.hide()
         self.alerts.clear();self.stop.set();e.accept()
