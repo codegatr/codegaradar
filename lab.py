@@ -172,34 +172,68 @@ def replay(rows,analyse):
                 lab.mark(i,a,bar[6],close,lo,hi,opening=op)
     return lab
 
-def split_test(data,analyse,progress):
-    train,test=Lab(),Lab()
-    for j in range(120,120+7*96):
-        if (j-120)%96==0:progress(f'Sinyaller hesaplanıyor   {(j-120)//96+1} / 7 gün')
+def split_test(data,analyse,progress,days=7):
+    cut={7:4,30:20}[days]
+    if not data or any(len(b)!=120+96*days for b in data.values()):raise ValueError('Missing candles')
+    frames=[]
+    for j in range(120,120+days*96):
+        if (j-120)%96==0:progress(f'Sinyaller hesaplanıyor   {(j-120)//96+1} / {days} gün')
         picks=[]
-        rising=0
+        rising={s for s,b in data.items() if float(b[j-1][4])>float(b[j-5][4])}
+        # A falling pair may be excluded, so use the smallest possible universe.
+        if len(rising)*5<(len(data)-int(len(data)>30))*3:
+            frames.append((j,rising,picks))
+            continue
         for symbol,b in data.items():
             prev=b[j-1]
             price=float(prev[4])
-            rising+=price>float(b[j-5][4])
             try:label,_,rsi,vol,*_=analyse(b[j-120:j])
             except (ZeroDivisionError,ValueError):continue
             if label=='İzle':
                 picks.append(dict(symbol=symbol,close=price,bar=prev[6],rsi=rsi,volume=vol,ref=price))
-        if rising*5<len(data)*3:picks.clear()
         picks.sort(key=lambda s:(-s['volume'],s['symbol']))
-        book=train if j<120+4*96 else test
+        frames.append((j,rising,picks))
+    result=_play(data,frames,cut)
+    checks=frames[cut*96:]
+    result['without']={}
+    if len(data)>30:
+        for k,symbol in enumerate(sorted(data),1):
+            progress(f'Pariteler tek tek çıkarılıyor   {k} / {len(data)}')
+            trial=_play(data,checks,cut,symbol)
+            result['without'][symbol]=[stressed(a) for a in trial['test']]
+    return result
+
+
+def _play(data,frames,cut,omit=None):
+    count=len(data)-int(omit is not None)
+    train,test=Lab(),Lab()
+    daily=[]
+    bars=next(iter(data.values()))
+    for model in (train,test):
+        for a in model.accounts:a.update(streak=0,max_streak=0)
+    for j,rising,signals in frames:
+        up=len(rising)-int(omit in rising)
+        picks=signals if up*5>=count*3 else ()
+        book=train if j<120+cut*96 else test
         for i,a in enumerate(book.accounts):
             if not a['pos']:
                 for s in picks:
+                    if s['symbol']==omit:continue
                     bar=data[s['symbol']][j]
                     if book.enter(i,a,s,float(bar[1])*1.0005,bar[0]):break
             if a['pos']:
                 bar=data[a['pos']['symbol']][j]
                 op,hi,lo,close=[float(x)*.9995 for x in bar[1:5]]
+                prev_net=a['net']
                 book.mark(i,a,bar[6],close,lo,hi,opening=op)
-    bars=next(iter(data.values()))
-    return dict(count=len(data),start=bars[120][0],split=bars[120+4*96][0],end=bars[-1][6],
+                if not a['pos']:
+                    a['streak']=a['streak']+1 if a['net']<prev_net else 0
+                    a['max_streak']=max(a['streak'],a['max_streak'])
+        if (j-119)%96==0:
+            daily.append(dict(end=bars[j][6],phase='train' if book is train else 'test',
+                models=[dict(net=a['net'],mark=a['mark'],dd=a['dd'],closed=a['closed'],
+                    wins=a['wins'],stress=stressed(a),streak=a['max_streak']) for a in book.accounts]))
+    return dict(daily=daily,symbols=sorted(s for s in data if s!=omit),count=count,start=bars[120][0],split=bars[120+cut*96][0],end=bars[-1][6],
                 train=train.accounts,test=test.accounts)
 
 def total(a):
@@ -214,3 +248,27 @@ def stressed(a):
     bought=STAKE*(a['closed']+int(bool(a['pos'])))*(1+FEE)
     sold=bought+total(a)
     return total(a)-SLIP*(bought/(1+SLIP)+sold/(1-SLIP))
+
+
+def resilient(result):
+    return [name for name,a,b in zip(NAMES,result['train'],result['test'])
+            if a['closed'] and b['closed'] and min(stressed(a),stressed(b))>0]
+
+
+def changes(result,index):
+    previous=0.
+    phase=None
+    for day in result['daily']:
+        if phase!=day['phase']:
+            previous=0.
+            phase=day['phase']
+        current=total(day['models'][index])
+        yield current-previous
+        previous=current
+
+
+def sensitivity(result,index):
+    scenarios=[(values[index],symbol) for symbol,values in result['without'].items()]
+    if not scenarios:return None
+    worst,symbol=min(scenarios)
+    return sum(v>0 for v,_ in scenarios),len(scenarios),worst,symbol

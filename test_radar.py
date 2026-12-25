@@ -28,7 +28,7 @@ class WeekTests(unittest.TestCase):
             return ('İzle' if b[-1] is bars[502] else '—',1,58,3)
         r=lab.split_test({'AUSDT':bars},analyse,lambda m:None)
         self.assertEqual(r['train'][0]['closed'],1)
-        self.assertEqual(r['test'][0],lab.blank())
+        self.assertEqual(r['test'][0],dict(lab.blank(),streak=0,max_streak=0))
         self.assertEqual(r['split'],504*lab.STEP)
         self.assertEqual(lab.leader(r),0)
         r['test'][1]['net']=999
@@ -42,6 +42,109 @@ class WeekTests(unittest.TestCase):
         self.assertTrue(.192<lab.stressed(a)<.194)
         a.update(pos={'symbol':'TEST'},mark=-.2)
         self.assertTrue(-.015<lab.stressed(a)<-.013)
+
+
+class MonthTests(unittest.TestCase):
+    def test_pages_are_adjacent(self):
+        import core,lab,insights
+        from unittest.mock import Mock
+        api=Mock(Slow=core.Slow)
+        def fetch(path,**kw):
+            if path=='time':return dict(serverTime=3000*lab.STEP+100)
+            stop=(kw['endTime']+1)//lab.STEP
+            self.assertEqual(kw['limit'],1000)
+            return [[j*lab.STEP,1,1,1,1,0,(j+1)*lab.STEP-1,1] for j in range(stop-1000,stop)]
+        api.get.side_effect=fetch
+        with patch('lab.split_test') as run:
+            insights.week([str(j)+'USDT' for j in range(30)],api,days=30)
+            data=run.call_args.args[0]
+            self.assertEqual(len(data),30)
+            self.assertEqual(data['0USDT'][0][0],0)
+            self.assertEqual(data['0USDT'][-1][6],3000*lab.STEP-1)
+            self.assertEqual(api.get.call_count,91)
+
+    def test_cut_and_streak(self):
+        import lab,io,csv,terminal
+        bars=[[j*lab.STEP,1+j*.0001,1.5,.9,1+j*.0001,0,(j+1)*lab.STEP-1,1] for j in range(3000)]
+        def signal(past):
+            return ('İzle' if past[-1][0]//lab.STEP in (2038,2039,2040,2041) else '—',1,58,3)
+        r=lab.split_test({'AUSDT':bars},signal,lambda m:None,30)
+        self.assertEqual(r['split'],2040*lab.STEP)
+        self.assertEqual(len(r['daily']),30)
+        self.assertEqual(r['train'][0]['max_streak'],1)
+        self.assertEqual(r['test'][0]['max_streak'],3)
+        self.assertIsNone(lab.sensitivity(r,0))
+        self.assertEqual(lab.resilient(r),[])
+        increments=list(lab.changes(r,0))
+        self.assertAlmostEqual(sum(increments[:20]),lab.total(r['train'][0]))
+        self.assertAlmostEqual(sum(increments[20:]),lab.total(r['test'][0]))
+        output=io.StringIO()
+        terminal.export_trial(output,r)
+        output.seek(0)
+        rows=list(csv.reader(output,delimiter=';'))
+        self.assertEqual(len(rows),151)
+        self.assertTrue(all(len(row)==len(rows[0]) for row in rows))
+
+    def test_exclusion_recalculates_market(self):
+        import lab
+        bar=[lab.STEP,1,1.06,1,1,0,2*lab.STEP-1,1]
+        data={str(i):[bar]*792 for i in range(31)}
+        picks=[dict(symbol=s,close=1,bar=lab.STEP-1,rsi=58,volume=3,ref=1) for s in ('0','30')]
+        frames=[(504,set(list(data)[:18]),picks)]
+        self.assertEqual(lab._play(data,frames,4)['test'][0]['closed'],0)
+        self.assertEqual(lab._play(data,frames,4,'0')['test'][0]['closed'],0)
+        self.assertEqual(lab._play(data,frames,4,'30')['test'][0]['closed'],1)
+        self.assertEqual(lab.sensitivity({'without':{'A':[1],'B':[-1]}},0),(1,2,-1,'B'))
+
+    def test_excluded_symbol_cannot_be_bought(self):
+        import lab
+        data={s:[[lab.STEP,1,1.06,1,1,0,2*lab.STEP-1,1]]*792 for s in ('A','B')}
+        picks=[dict(symbol='A',close=1,bar=lab.STEP-1,rsi=58,volume=3,ref=1)]
+        frames=[(504,set(data),picks)]
+        self.assertEqual(lab._play(data,frames,4,'A')['test'][0]['closed'],0)
+        self.assertEqual(lab._play(data,frames,4,'B')['test'][0]['closed'],1)
+
+
+class StopMonitorTests(unittest.TestCase):
+    def setUp(self):
+        import insights
+        self.m=insights.StopMonitor()
+        self.order=dict(symbol='AUSDT',orderId=8,stopPrice='100',type='STOP_LOSS',side='SELL',status='NEW')
+        self.m.accept([self.order],100)
+    def prices(self,price,now=100):
+        return self.m.check({'AUSDT':(100,1,price)},now)
+    def test_exact_threshold_once_and_reset(self):
+        self.assertFalse(self.prices(100.501)[1])
+        self.assertTrue(self.prices(100.5)[1])
+        self.m.accept([self.order],100)
+        self.assertFalse(self.prices(100.1)[1])
+        self.prices(100.75)
+        self.assertFalse(self.prices(100)[1])
+        self.prices(100.76)
+        self.assertTrue(self.prices(99.5)[1])
+    def test_replaced_order_and_network_error(self):
+        self.prices(100)
+        self.m.accept(None,101)
+        self.assertEqual(self.prices(100,102),([],[]))
+        self.m.accept([self.order],102)
+        self.assertFalse(self.prices(100,102)[1])
+        self.m.accept([dict(self.order,orderId=9)],103)
+        self.assertTrue(self.prices(100,103)[1])
+        self.m.accept([],104)
+        self.assertEqual(self.prices(100,105),([],[]))
+    def test_invalid_or_old(self):
+        for price in [0,-1,float('inf'),float('nan')]:
+            self.assertEqual(self.prices(price),([],[]))
+        self.assertEqual(self.prices(100,131),([],[]))
+        self.assertEqual(self.m.check({'AUSDT':(141,1,100)},141),([],[]))
+        self.assertEqual(self.m.check({},120),([],[]))
+    def test_only_fixed_stops(self):
+        self.m.accept([dict(self.order,**change) for change in [
+            dict(side='BUY'),dict(status='FILLED'),dict(status='PENDING_NEW'),dict(stopPrice='-1'),
+            dict(type='LIMIT'),dict(stopPrice='NaN'),dict(trailingDelta=100)]],100)
+        self.assertEqual(self.prices(100),([],[]))
+        self.m.accept([dict(self.order,type='STOP_LOSS_LIMIT',status='PARTIALLY_FILLED')],100)
+        self.assertTrue(self.prices(100)[1])
 
 
 class WalletTests(unittest.TestCase):

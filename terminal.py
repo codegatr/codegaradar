@@ -571,10 +571,17 @@ class FillAlerts:
             self.popup.deleteLater()
             self.popup=None
         if not self.pending:return
+        while self.pending and self.pending[0].get('nearStop') and time.time()*1000-self.pending[0]['updateTime']>15000:
+            self.pending.pop(0)
+        if not self.pending:return
         order=self.pending.pop(0)
-        buy=order['side']=='BUY'
+        warning=order.get('nearStop',False)
+        buy=order.get('side')=='BUY'
         accent=A if buy else B
         title='Alım gerçekleşti' if buy else 'Satış gerçekleşti'
+        if warning:
+            accent=R
+            title='Stop seviyesi görüldü' if order['gap']<=0 else 'Satış stopu yakın'
         if order.get('demo'):title='Örnek bildirim • Gerçek işlem yok'
         w=self.popup=QFrame(None,Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint|Qt.WindowDoesNotAcceptFocus)
         w.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -588,7 +595,10 @@ class FillAlerts:
             title+='   •   '+time.strftime('%H:%M:%S',time.localtime(order['updateTime']/1000))
         box.addWidget(label(title,16,T,True))
         text=order['symbol']
-        if not self.owner.cfg.get('hide'):
+        if warning:
+            if order.get('more'):text+=f" ve {order['more']} emir daha"
+            text+=f"   •   Fark %{order['gap']:.3f}   •   Emirleri kontrol edin"
+        elif not self.owner.cfg.get('hide'):
             text+=f"   •   {order['executedQty']} adet   •   {order.get('cummulativeQuoteQty','—')} USDT"
         box.addWidget(label(text,13,SUB))
         w.setMinimumWidth(342)
@@ -602,44 +612,136 @@ class FillAlerts:
         self.pending.append(dict(demo=True,side='BUY',symbol='BTCUSDT',executedQty='0.001',cummulativeQuoteQty='50'))
         if self.popup is None:self.advance()
 
+def export_trial(file,result):
+    out=csv.writer(file,delimiter=';')
+    out.writerow(['Simülasyon','Dönem','24 saat bitiş TSİ','Strateji','Günlük değişim USDT',
+                  'Dönem net kapalı','Açık tahmin','Dönem toplam','Ek kayma toplam','Kapanan','Kazanan',
+                  'Azami düşüş %','En uzun zarar serisi','Parite sayısı','Pariteler',
+                  'Kontrolde pozitif senaryo','Senaryo sayısı','En kötü senaryo USDT','Çıkarılan parite'])
+    def number(x):return f'{x:.8f}'.replace('.',',')
+    symbols=' | '.join(result['symbols'])
+    for i,name in enumerate(lab.NAMES):
+        impact=lab.sensitivity(result,i)
+        scenario=[impact[0],impact[1],number(impact[2]),'Hariç '+impact[3]] if impact else ['']*4
+        for day,change in zip(result['daily'],lab.changes(result,i)):
+            m=day['models'][i]
+            out.writerow(['Sanal','Seçim' if day['phase']=='train' else 'Kontrol',pnl.stamp(day['end']),name,
+                          number(change),number(m['net']),number(m['mark']),number(lab.total(m)),
+                          number(m['stress']),m['closed'],m['wins'],number(m['dd']),m['streak'],result['count'],'Pariteler '+symbols,*(scenario if day['end']==result['end'] else ['']*4)])
+
+
+class TrialBars(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(90)
+        self.setMouseTracking(True)
+        self.values=[]
+    def display(self,result,index):
+        self.days=result['daily'] if result else []
+        self.values=list(lab.changes(result,index)) if result else []
+        self.update()
+    def paintEvent(self,event):
+        if not self.values:return
+        p=QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        step=self.width()/len(self.values)
+        top=max(map(abs,self.values)) or 1
+        p.setPen(pen(LINE));p.drawLine(0,35,self.width(),35)
+        for j,(v,day) in enumerate(zip(self.values,self.days)):
+            x=step*j
+            if j and day['phase']!=self.days[j-1]['phase']:
+                p.setPen(pen(B));p.drawLine(QPointF(x,1),QPointF(x,88))
+            height=abs(v)*32/top
+            width=min(step*.64,47)
+            p.fillRect(QRectF(x+(step-width)/2,35-height if v>0 else 35,width,max(1,height)),QColor(color(v)))
+            p.setFont(fnt(11));p.setPen(QColor(SUB))
+            p.drawText(QRectF(x,69,step,19),Qt.AlignCenter,pnl.stamp(day['end'])[:2])
+        p.end()
+    def mouseMoveEvent(self,event):
+        i=int(event.position().x()*len(self.values)/max(self.width(),1))
+        if 0<=i<len(self.values):
+            d=self.days[i]
+            phase='Seçim' if d['phase']=='train' else 'Kontrol'
+            QToolTip.showText(event.globalPosition().toPoint(),f"{phase}   •   {pnl.stamp(d['end'])} TSİ\n24 saat   {self.values[i]:+.4f} USDT",self)
+
+
 class WeekWindow(QWidget):
-    def __init__(self,owner):
+    _busy=threading.Lock()
+    _cooldown=0.
+
+    def __init__(self,owner,days=7):
         super().__init__(owner,Qt.Window)
         self.owner=owner
         self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground)
-        self.setWindowTitle(updater.BRAND+'   /   7 günlük karşılaştırma')
-        self.setMinimumSize(990,550);self.resize(1100,610)
-        root=box(self,gap=14,m=20)
+        self.days=days
+        cut=4 if days==7 else 20
+        self.checkdays=days-cut
+        self.setWindowTitle(updater.BRAND+f'   /   {days} günlük karşılaştırma')
+        self.setMinimumSize(970,640);self.resize(1100,735)
+        root=box(self,gap=8,m=16)
+        self.result=None
+        self.export=btn('CSV kaydet',self.save)
         self.run=btn('Yeniden hesapla',self.start,'main')
-        row(root,Mark(),label('7 günlük karşılaştırma',22,T,True),None,label('SANAL   /   USDT',12,A,True),self.run)
+        row(root,Mark(),label(f'{days} günlük karşılaştırma',22,T,True),None,label('SANAL   /   USDT',12,A,True),self.export,self.run)
         self.status=label('',13,SUB);root.addWidget(self.status)
         panel=card(root,pad=14)
         self.summary=label('',16,T,True);self.summary.setWordWrap(True);panel.addWidget(self.summary)
-        self.period=label('',13,SUB);panel.addWidget(self.period)
-        self.tbl=table(['Strateji','İlk 4 gün ≈','Kapanan¹','Son 3 gün ≈','Kapanan²','Ek kayma ≈','Düşüş²','Son pozisyon'])
+        self.risk=label('',13,G,True);self.risk.setWordWrap(True);panel.addWidget(self.risk)
+        self.period=label('',12,SUB);panel.addWidget(self.period)
+        self.tbl=table(['Strateji',f'İlk {cut} gün ≈','Kapanan¹',f'Son {self.checkdays} gün ≈','Kapanan²','Ek kayma ≈','Düşüş²','Zarar serisi²','Son pozisyon'])
         self.tbl.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents)
+        self.tbl.setMinimumHeight(200)
+        self.tbl.setFont(fnt(12))
         root.addWidget(self.tbl,1)
+        self.graph=TrialBars()
+        self.details=label('Günlük değişim',13,T,True)
+        row(root,self.details,None,label('24 saatlik K/Z    •    Mavi çizgi kontrol başlangıcı    •    Ayrıntı için üzerine gelin',12,SUB))
+        root.addWidget(self.graph)
+        self.sensitivity=label('',12,B,True)
+        self.sensitivity.setWordWrap(True)
+        root.addWidget(self.sensitivity)
+        self.tbl.selectionModel().currentRowChanged.connect(self.chart)
+        notes=QScrollArea()
+        notes.setWidgetResizable(True);notes.setFrameShape(QFrame.NoFrame)
+        notes.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        notes.setMinimumHeight(54);notes.setMaximumHeight(97)
+        body=QWidget();body.setObjectName('base');layout=box(body,gap=4,m=0)
+        notes.setWidget(body)
+        root.addWidget(notes)
         for line in [
-            '¹ İlk dört gün seçim için, ² son üç gün bağımsız kontrol için kullanılır. Her dönem 30 USDT ile başlar. İşlem başına 7 USDT.',
+            '¹ Seçim ve ² kontrol ayrı ayrı 30 USDT ile başlar. İşlem başına 7 USDT. Zarar serisi, art arda zararla kapanan en fazla işlem sayısıdır.',
             'K/Z açık işlemin tahmini çıkışını içerir. Ek kayma sütunu aynı işlemlerde her yönde %0,05 yerine %0,10 kayma ile net sonucu gösterir.',
             'Her yönde %0,10 komisyon ve yarım makas %0,05. Paritelerin en az %60’ı son saatte yükselmiş olmalı. Aynı mumda stop önce sayılır.',
             'Bugünkü pariteler geçmişi temsil etmeyebilir. Modeller hacme göre sıralanmış sinyalleri kullanır. Sonuçlar canlı emirleri değiştirmez.']:
-            note=label(line,12,SUB);note.setWordWrap(True);root.addWidget(note)
+            note=label(line,12,SUB);note.setWordWrap(True);layout.addWidget(note)
         self.q=queue.Queue()
         self.timer=QTimer(self);self.timer.timeout.connect(self.poll)
         self.start()
     def start(self):
         if self.timer.isActive():return
+        if max(WeekWindow._cooldown,getattr(self.owner,'slow',0))>time.monotonic():
+            self.status.setText('Binance sorgu sınırı. Birkaç dakika sonra tekrar deneyin.')
+            self.export.setEnabled(self.result is not None)
+            return
+        if not WeekWindow._busy.acquire(False):
+            self.status.setText('Diğer test tamamlanınca yeniden hesaplayın.')
+            self.export.setEnabled(self.result is not None)
+            return
+        self.export.setEnabled(False);self.result=None;self.risk.clear();self.sensitivity.clear()
+        self.graph.display(None,0);self.details.setText('Günlük değişim')
         symbols=[r[0] for r in self.owner.strategy]
         self.run.setEnabled(False);self.timer.start(150)
         self.summary.setText('Kapalı 15 dakikalık mumlar kontrol ediliyor…')
         self.period.setText('');self.status.setText('Binance Spot verisi bekleniyor…');fill(self.tbl,[])
-        q=self.q
+        q=self.q;days=self.days
         def worker():
-            try:q.put(('ok',insights.week(symbols,C,lambda msg:q.put(('progress',msg)))))
-            except C.Slow:q.put(('error','Binance sorgu sınırı. Daha sonra tekrar deneyin.'))
+            try:q.put(('ok',insights.week(symbols,C,lambda msg:q.put(('progress',msg)),days)))
+            except C.Slow:
+                WeekWindow._cooldown=time.monotonic()+300
+                q.put(('error','Binance sorgu sınırı. En az beş dakika sonra tekrar deneyin.'))
             except ValueError as e:q.put(('error',str(e) if str(e).startswith(('En az','Kesintisiz')) else 'Piyasa verisi doğrulanamadı.'))
             except Exception:q.put(('error','Veri alınamadı. Bağlantıyı kontrol edin.'))
+            finally:WeekWindow._busy.release()
         threading.Thread(target=worker,daemon=True).start()
     def poll(self):
         while not self.q.empty():
@@ -648,14 +750,40 @@ class WeekWindow(QWidget):
             self.timer.stop();self.run.setEnabled(True)
             if kind=='error':
                 self.summary.setText(r);self.status.setText('Test tamamlanamadı');return
-            self.status.setText(f"{r['count']} USDT paritesi   •   15 dk   •   120 mum hazırlık   •   672 mum test")
+            self.status.setText(f"{r['count']} USDT paritesi   •   15 dk   •   120 mum hazırlık   •   {self.days*96} mum test")
             self.period.setText('TSİ    '+pnl.stamp(r['start'])+'    /    Kontrol başlangıcı '+pnl.stamp(r['split'])+'    /    Bitiş '+pnl.stamp(r['end']))
+            self.result=r
+            self.export.setEnabled(True)
+            strong=lab.resilient(r)
+            self.risk.setText('Ek kaymayla her iki dönemde de artıda   •   '+(', '.join(strong) or 'Hiçbir model'))
             i=lab.leader(r)
             self.summary.setText('İlk dönemde kârla öne çıkan bir model yok.' if i is None else
-                f"İlk dönem lideri   {lab.NAMES[i]}     •     Son 3 gün   {lab.total(r['test'][i]):+.4f} USDT     •     Ek kaymayla   {lab.stressed(r['test'][i]):+.4f} USDT")
+                f"İlk dönem lideri   {lab.NAMES[i]}     •     Son {self.checkdays} gün   {lab.total(r['test'][i]):+.4f} USDT     •     Ek kaymayla   {lab.stressed(r['test'][i]):+.4f} USDT")
             def cash(x):return (f'{x:+.4f}',color(x))
-            fill(self.tbl,[[n,cash(lab.total(a)),str(a['closed']),cash(lab.total(b)),str(b['closed']),cash(lab.stressed(b)),f"%{b['dd']:.2f}",b['pos']['symbol'] if b['pos'] else '—']
+            fill(self.tbl,[[n,cash(lab.total(a)),str(a['closed']),cash(lab.total(b)),str(b['closed']),cash(lab.stressed(b)),f"%{b['dd']:.2f}",str(b['max_streak']),b['pos']['symbol'] if b['pos'] else '—']
                            for n,a,b in zip(lab.NAMES,r['train'],r['test'])])
+
+            self.tbl.setCurrentIndex(self.tbl.model().index(i if i is not None else 0,0))
+            self.chart()
+    def chart(self,*args):
+        if not self.result:return
+        i=self.tbl.currentIndex().row()
+        if i<0:return
+        self.graph.display(self.result,i)
+        impact=lab.sensitivity(self.result,i)
+        if impact:
+            n,count,worst,symbol=impact
+            self.sensitivity.setText(f'Kontrol dönemi, ek kayma   •   Her seferinde bir parite çıkarıldığında {n}/{count} sonuç pozitif. En düşük K/Z {symbol} hariç {worst:+.4f} USDT.')
+        else:self.sensitivity.setText('Tek parite çıkarma testi için en az 31 parite gerekli.')
+        values=self.graph.values[-self.checkdays:]
+        self.details.setText(f'{lab.NAMES[i]}   •   Kontrolde en kötü gün   {min(values):+.4f} USDT')
+    def save(self):
+        if not self.result:return
+        path,_=QFileDialog.getSaveFileName(self,'Sanal raporu kaydet',f"CODEGA-test-{self.days}gun-{self.result['end']}.csv",'CSV (*.csv)')
+        if not path:return
+        try:
+            with open(path,'w',encoding='utf-8-sig',newline='') as file:export_trial(file,self.result)
+        except OSError:QMessageBox.warning(self,'CSV','Dosya kaydedilemedi.')
 
 
 class Comparison(QWidget):
@@ -666,10 +794,10 @@ class Comparison(QWidget):
         self.setWindowTitle(updater.BRAND+'   /   Strateji laboratuvarı')
         self.resize(1150,766);self.setMinimumSize(1010,640)
         root=box(self,gap=12,m=18)
-        self.weekwindow=None
+        self.weekwindows={}
         self.mode=combo(['Canlı deneme','Geçmiş mumlar'],'Canlı deneme')
         self.mode.setMinimumWidth(165)
-        row(root,Mark(),label('Strateji laboratuvarı',22,T,True),None,label('SANAL   /   EMİR GÖNDERMEZ',12,A,True),btn('7 günlük test',self.showweek),self.mode)
+        row(root,Mark(),label('Strateji laboratuvarı',22,T,True),None,label('SANAL   /   EMİR GÖNDERMEZ',12,A,True),btn('7 günlük test',self.showweek),btn('30 günlük test',lambda:self.showweek(30)),self.mode)
         self.range=label('',13,SUB)
         root.addWidget(self.range)
         self.stats=table(['Strateji','Pozisyon','Kapanan','Başarı','Net K/Z','Açık ≈','Toplam ≈','En kötü','Düşüş','Ücret','Kayma'])
@@ -690,9 +818,10 @@ class Comparison(QWidget):
         self.mode.currentIndexChanged.connect(self.render)
         self.clock=QTimer(self);self.clock.timeout.connect(self.render);self.clock.start(3000)
 
-    def showweek(self):
-        if self.weekwindow is None:self.weekwindow=WeekWindow(self.owner)
-        self.weekwindow.showNormal();self.weekwindow.raise_();self.weekwindow.activateWindow()
+    def showweek(self,days=7):
+        if days not in self.weekwindows:self.weekwindows[days]=WeekWindow(self.owner,days)
+        w=self.weekwindows[days]
+        w.showNormal();w.raise_();w.activateWindow()
 
     def render(self):
         if not self.isVisible():return
@@ -1041,6 +1170,10 @@ class Terminal(QWidget):
         row(right,*self.tabs)
         self.openbtn=btn('Spot emirleri sorgulanıyor…',self.showopen)
         right.addWidget(self.openbtn)
+        self.stopwatch=insights.StopMonitor()
+        self.stopline=label('',12,G,True);self.stopline.setWordWrap(True)
+        self.stopline.hide();right.addWidget(self.stopline)
+        self.stopstamp=0
         self.stack=QStackedWidget();right.addWidget(self.stack,1)
         self.pages=[]
         for j in range(4):
@@ -1100,7 +1233,7 @@ class Terminal(QWidget):
         row(settings,label('Strateji ekranı • sn',13,SUB),None,self.cadence)
         self.alerts=FillAlerts(self,C.folder/'bildirimler.txt')
         self.switches={}
-        for key,txt,d in [('ema','EMA çizgileri',True),('volume','Hacim sütunları',True),('beep','Yeni strateji sinyalinde ses',False),('alerts','Alım ve satış bildirimleri',True),('hide','Tutarları gizle',False)]:
+        for key,txt,d in [('ema','EMA çizgileri',True),('volume','Hacim sütunları',True),('beep','Yeni strateji sinyalinde ses',False),('alerts','Alım ve satış bildirimleri',True),('nearstop','Satış stopuna %0,5 kala uyar',True),('hide','Tutarları gizle',False)]:
             c=QCheckBox(txt);c.setChecked(self.cfg.get(key,d));settings.addWidget(c);self.switches[key]=c;c.toggled.connect(self.preferences)
         self.autorun=QCheckBox('Windows ile başlat ve çökme sonrası aç')
         self.autorun.setEnabled(self.installed)
@@ -1294,7 +1427,9 @@ class Terminal(QWidget):
             except OSError:self.foot.setText('Ayarlar kaydedilemedi.')
         if opts['hide'] and self.walletwin:self.walletwin.mask.setChecked(True)
         if opts['hide']:self.teststatus.clear()
-        if opts['hide'] or not opts['alerts']:self.alerts.clear()
+        if opts['hide'] or (not opts['alerts'] and not opts['nearstop']):self.alerts.clear()
+        else:
+            self.alerts.pending[:]=[o for o in self.alerts.pending if opts['nearstop' if o.get('nearStop') else 'alerts']]
         self.orderdisplay()
         self.render_summary()
         self.paintorders()
@@ -1304,6 +1439,27 @@ class Terminal(QWidget):
             if self.ordermode.currentIndex():self.nextorders=0
             else:self.nextopen=0
         for k,b in enumerate(self.tabs):b.setStyleSheet('background:#183e40;color:#52efc1;border-color:#28625e' if i==k else '')
+    def show_stops(self):
+        watch=self.stopwatch
+        if not watch.orders:
+            self.stopline.hide()
+            return
+        now=time.time()
+        fresh,warnings=watch.check(self.feed.snap[-1] if self.feed.snap and self.tick else {},now)
+        self.stopline.show()
+        if not fresh:
+            self.stopline.setText('Stop mesafesi için güncel emir ve fiyat bekleniyor.')
+            self.stopline.setStyleSheet('color:'+G)
+            return
+        gap,symbol,price,stop=fresh[0]
+        extra='   •   Eksik fiyat' if len(fresh)<len(watch.orders) else ''
+        text='Stop seviyesi görüldü • Emirleri kontrol edin' if gap<=0 else f'Stopa mesafe %{gap:.3f}'
+        self.stopline.setText(f'{symbol}   •   {text}'+extra)
+        self.stopline.setStyleSheet('color:'+(R if gap<=C.D('0.5') else SUB))
+        if warnings and self.cfg.get('nearstop',True) and not self.testmode:
+            d,s,_,_=warnings[0]
+            self.alerts.pending.append(dict(nearStop=True,more=len(warnings)-1,gap=d,symbol=s,updateTime=int(now*1000)))
+            if self.alerts.popup is None:self.alerts.advance()
     def orderread(self):
         try:self.order=json.loads(C.lock.read_text(encoding='utf8')) if C.lock.exists() else {}
         except Exception:self.order={}
@@ -1691,6 +1847,8 @@ class Terminal(QWidget):
                 if history:self.nextorders=now+(90 if msg else 30)
                 else:
                     self.nextopen=now+(90 if msg else 15)
+                    self.stopwatch.accept(None if msg else data,time.time())
+                    self.stopstamp=0
                     state=sorted((r.get('symbol'),r.get('orderId'),r.get('executedQty')) for r in data)
                     if not msg and getattr(self,'orderstate',state)!=state:
                         self.period=None;self.nextsummary=0;self.draw_session()
@@ -1750,6 +1908,12 @@ class Terminal(QWidget):
                     self.choose(self.order['symbol'])
             if not self.trading and self.foot.text()=='Yükleniyor…':self.foot.setText('Piyasa verisi   /   Binance Spot')
             self.guard()
+        if now>=self.stopstamp:
+            self.stopstamp=now+2
+            try:self.show_stops()
+            except Exception:
+                self.stopline.setText('Stop mesafesi doğrulanamadı.')
+                self.stopline.show()
         if self.openstamp and now-self.openstamp>40:
             self.openstamp=0;self.openbtn.setText('Emir verisi eski • Yenile')
             self.orderhint='   |   Emir verisi eski';self.titleinfo()

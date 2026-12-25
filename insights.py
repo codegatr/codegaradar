@@ -39,26 +39,32 @@ def checks(sample,spread):
         ('Hacim   ≥ 1,5×',f'{vol:.2f}×',vol>=1.5),
         ('Makas   ≤ %0,15','—' if spread is None else percent(spread),None if spread is None else spread<=D('.15'))]
 
-def week(symbols,api,progress=lambda msg:None):
-    """Compare fixed signal variants on consecutive independent 4d and 3d windows."""
+def week(symbols,api,progress=lambda msg:None,days=7):
+    """Compare fixed signal variants on consecutive independent windows."""
     from lab import STEP,split_test
     import threading
     from concurrent.futures import ThreadPoolExecutor, as_completed
+    if days not in (7,30):raise ValueError("Invalid range")
     symbols=list(dict.fromkeys(s for s in symbols if s.endswith('USDT')))[:55]
     if len(symbols)<30:raise ValueError('En az 30 USDT paritesi gerekli. Yeni taramayı bekleyin.')
     end=int(api.get('time')['serverTime'])//STEP*STEP-1
-    size=120+7*96
+    size=120+days*96
     stop=threading.Event()
     def load(symbol):
         if stop.is_set():return
         try:
-            bars=api.get('klines',symbol=symbol,interval='15m',limit=size,endTime=end)
-            if len(bars)!=size:return
+            bars=[]
+            while len(bars)<size:
+                if stop.is_set():return
+                limit=min(1000,size-len(bars))
+                page=api.get('klines',symbol=symbol,interval='15m',limit=limit,endTime=end-len(bars)*STEP)
+                if len(page)!=limit:return
+                bars=page+bars
             for k,b in enumerate(bars):
                 close=end-(size-1-k)*STEP
                 if b[6]!=close or b[0]!=close-STEP+1:return
                 op,h,l,c=map(float,b[1:5])
-                if not (0<l<=min(op,c)<=max(op,c)<=h<float('inf') and 0<=float(b[7])<float('inf')):return
+                if not (0<l<=op<=h and l<=c<=h<float('inf') and 0<=float(b[7])<float('inf')):return
             return bars
         except api.Slow:
             stop.set()
@@ -71,5 +77,48 @@ def week(symbols,api,progress=lambda msg:None):
             bars=f.result()
             if bars:data[futures[f]]=bars
             progress(f'Mumlar alınıyor   {i} / {len(symbols)}')
-    if len(data)<30:raise ValueError('Kesintisiz 7 günlük verisi olan 30 parite bulunamadı.')
-    return split_test(data,api.analyse,progress)
+    if len(data)<30:raise ValueError(f'Kesintisiz {days} günlük verisi olan 30 parite bulunamadı.')
+    return split_test(data,api.analyse,progress,days)
+
+
+class StopMonitor:
+    # Monitor explicit fixed sell triggers from the open-orders response only.
+    def __init__(self):
+        self.orders={}
+        self.warned=set()
+        self.observed=None
+
+    def accept(self,orders,now):
+        self.observed=None
+        if orders is None:return
+        active={}
+        for o in orders:
+            if (o.get('side')!='SELL' or o.get('type') not in ('STOP_LOSS','STOP_LOSS_LIMIT')
+                    or o.get('status') not in ('NEW','PARTIALLY_FILLED') or o.get('trailingDelta') is not None):continue
+            try:
+                stop=D(str(o['stopPrice']))
+                if not stop.is_finite() or stop<=0:continue
+                active[o['symbol'],int(o['orderId'])]=stop
+            except (KeyError,TypeError,ValueError,ArithmeticError):continue
+        self.warned.intersection_update(active)
+        self.orders=active
+        self.observed=now
+
+    def check(self,snapshot,now):
+        if self.observed is None or not 0<=now-self.observed<=40:return [],[]
+        fresh=[]
+        alerts=[]
+        for key,stop in self.orders.items():
+            symbol=key[0]
+            tick=snapshot.get(symbol)
+            if not tick or not -2<=now-tick[0]<=30:continue
+            price=D(str(tick[2]))
+            if not price.is_finite() or price<=0:continue
+            gap=100*(price-stop)/stop
+            item=(gap,symbol,price,stop)
+            fresh.append(item)
+            if gap>D('0.75'):self.warned.discard(key)
+            if gap<=D('0.5') and key not in self.warned:
+                alerts.append(item)
+                self.warned.add(key)
+        return sorted(fresh),sorted(alerts)
