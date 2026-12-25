@@ -1117,6 +1117,60 @@ class Tests(unittest.TestCase):
             rights['enableWithdrawals']=True
             with self.assertRaises(ValueError):c.check(None,'6.00')
 
+    def test_pause_is_explicit_and_does_not_skip_log_failure(self):
+        import core as c
+        with patch.object(c,'stop_window',return_value=(2,2000000000)):
+            for value in [None,True,0,'false']:
+                with self.assertRaises(ValueError):c.require_entry(pause_enabled=value)
+            c.require_entry(pause_enabled=False)
+        with patch.object(c,'stop_window',side_effect=OSError()):
+            with self.assertRaises(ValueError):c.require_entry(pause_enabled=False)
+
+    def test_pause_option_reaches_submission_guard(self):
+        import core as c,threading
+        row=('ABCUSDT',1,0,1,.01,'İzle',[[0]*6+[int(c.time.time()*1000)-500]])
+        with TemporaryDirectory() as tmp,patch.object(c,'lock',Path(tmp)/'plan'),patch.object(c,'stop_window',return_value=(2,2000000000)),patch.object(c,'log'),patch.object(c,'market_gate',return_value=(True,'')),patch.object(c,'make_order',return_value=dict(symbol='ABCUSDT')),patch.object(c,'check') as check,patch.object(c,'signed',side_effect=[[],[],dict(orders=[dict(orderId=i) for i in range(3)])]) as req:
+            with self.assertRaises(ValueError):c.execute(None,row,threading.Event(),universe=[row])
+            self.assertFalse(c.lock.exists())
+            self.assertEqual(c.execute(None,row,threading.Event(),universe=[row],pause_enabled=False),('ABCUSDT',[0,1,2]))
+            self.assertEqual(check.call_count,2)
+            self.assertEqual(req.call_count,3)
+
+    def test_pause_ui_confirm_cancel_reset(self):
+        import terminal as t,sys
+        app=t.QApplication.instance() or t.QApplication([])
+        with TemporaryDirectory() as tmp,patch.object(t.C,'folder',Path(tmp)),patch.object(t.C,'lock',Path(tmp)/'plan'),patch.object(t.C,'vault',Path(tmp)/'dummy'),patch.object(t.C,'legacy',return_value=False),patch.object(sys,'argv',['app','--test']),patch.object(t.C,'stop_window',return_value=(2,2000000000)),patch.object(t.C,'trade') as trade,patch.object(t.C,'signed') as request:
+            t.C.vault.touch()
+            w=t.Terminal();w.timer.stop();w.tab(0)
+            self.assertTrue(w.pausebox.isChecked())
+            self.assertTrue(w.accept.isHidden())
+            with patch.object(t.QMessageBox,'question',side_effect=[t.QMessageBox.No,t.QMessageBox.Yes]):
+                w.pausebox.click()
+                self.assertTrue(w.pause_enabled)
+                w.pausebox.click()
+            self.assertFalse(w.pause_enabled)
+            self.assertFalse(w.accept.isHidden())
+            self.assertIn('Mola kapalı',w.accept.text())
+            self.assertFalse(w.trading)
+            w.trading=True;w.guard()
+            self.assertFalse(w.pausebox.isEnabled())
+            w.bus.put(('done','',0))
+            with patch.object(w,'launch'):w.step()
+            self.assertTrue(w.pausebox.isChecked())
+            self.assertTrue(w.accept.isHidden())
+            trade.assert_not_called()
+            request.assert_not_called()
+            w.deleteLater()
+
+    def test_pause_session_passed_to_worker(self):
+        import core as c,threading,queue
+        row=('ABCUSDT',1,0,1,.01,'İzle',[[0]*6+[899999]])
+        with TemporaryDirectory() as tmp,patch.object(c,'lock',Path(tmp)/'x'),patch.object(c,'stop_window',return_value=(2,2000000000)),patch.object(c,'check',return_value=10),patch.object(c,'market_gate',return_value=(True,'')),patch.object(c,'scan',return_value=(30,[row])),patch.object(c,'ranked_signals',return_value=[row]),patch.object(c,'execute',side_effect=ValueError('exit')) as execute:
+            c.trade(None,threading.Event(),queue.Queue(),continuous=True)
+            execute.assert_not_called()
+            c.trade(None,threading.Event(),queue.Queue(),continuous=True,pause_enabled=False)
+            self.assertIs(execute.call_args.kwargs['pause_enabled'],False)
+
     def test_stop_window(self):
         import core as c
         with TemporaryDirectory() as folder,patch.object(c,'folder',Path(folder)):

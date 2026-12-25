@@ -127,14 +127,14 @@ def stop_window(now=None):
         if instant>now-86400:times.append(instant)
     return len(times),sorted(times)[-2]+86400 if len(times)>=2 else 0
 
-def entry_pause():
+def entry_pause(*,pause_enabled=True):
     try:count,until=stop_window()
     except (ValueError,OSError,OverflowError):return 'İşlem günlüğü doğrulanamadı. Alımlar durdu.'
-    if until:return f'{count} stop / 24 sa • Yeni alım için en erken '+time.strftime('%d.%m %H:%M:%S',time.localtime(until))
+    if until and pause_enabled is not False:return f'{count} stop / 24 sa • Yeni alım için en erken '+time.strftime('%d.%m %H:%M:%S',time.localtime(until))
     return ''
 
-def require_entry():
-    message=entry_pause()
+def require_entry(*,pause_enabled=True):
+    message=entry_pause(pause_enabled=pause_enabled)
     if message:raise ValueError('API • '+message)
 
 def signed(keys,path,method='GET',**kw):
@@ -272,12 +272,12 @@ def market_gate(rows,now=None):
     ok=5*rising>=3*n
     return ok,f'1 sa yükselen {rising}/{n} (%{100*rising/n:.1f}) • '+('Eşik geçti' if ok else 'Alım bekliyor')
 
-def execute(keys,row,event,amount='7.49',*,universe=(),quick=False):
+def execute(keys,row,event,amount='7.49',*,universe=(),quick=False,pause_enabled=True):
     with transition:
         if event.is_set():return
-        return submit(keys,row,event,amount,universe=universe,quick=quick)
+        return submit(keys,row,event,amount,universe=universe,quick=quick,pause_enabled=pause_enabled)
 
-def submit(keys,row,event,amount,*,universe=(),quick=False):
+def submit(keys,row,event,amount,*,universe=(),quick=False,pause_enabled=True):
     if not any(r is row for r in universe) or not market_gate(universe)[0]:return
     if not D('6')<=D(amount)<=D('7.49'):raise ValueError('Bütçe aralık dışı')
     rates=None
@@ -291,7 +291,7 @@ def submit(keys,row,event,amount,*,universe=(),quick=False):
     if signed(keys,'openOrders',symbol=s):return
     check(keys,amount)
     if event.is_set() or not 0<=time.time()-row[-1][-1][6]/1000<900:return
-    require_entry()
+    require_entry(pause_enabled=pause_enabled)
     if not market_gate(universe)[0]:return
     with lock.open('x',encoding='utf8') as f:f.write(json.dumps(order))
     log('Gönderim '+json.dumps(order))
@@ -406,10 +406,10 @@ def cycle_event(out,stage,note,delay=0):
     out.put(('cycle',(stage,note,time.monotonic()+delay if delay else 0)))
 
 
-def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=False):
+def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=False,pause_enabled=True):
     try:
         if max_orders not in (1,2) or lock.exists():raise ValueError('Önceki emri kontrol edin')
-        require_entry()
+        require_entry(pause_enabled=pause_enabled)
         free=check(keys,amount)
         out.put(('trade',f'ETKİN   •   {free:.2f} USDT serbest   •   Sinyal bekleniyor'))
         count=0
@@ -418,7 +418,7 @@ def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=Fal
         while (continuous or count<max_orders) and not event.is_set():
             if continuous and count:
                 if lock.exists():raise ValueError('Önceki emir kaydı var. Yeni alım durdu.')
-                require_entry()
+                require_entry(pause_enabled=pause_enabled)
             cycle_event(out,'scan','Güncel pariteler sıralanıyor')
             _,rows=scan()
             passed,reason=market_gate(rows)
@@ -443,7 +443,7 @@ def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=Fal
                 if row[0]==last:continue
                 checked+=1
                 cycle_event(out,'candidate',row[0]+' • Giriş koşulları denetleniyor')
-                active=execute(keys,row,event,amount,universe=rows,quick=quick)
+                active=execute(keys,row,event,amount,universe=rows,quick=quick,pause_enabled=pause_enabled)
                 if not active:
                     waiting=f'{checked} aday incelendi • Emir koşulları sağlanmadı'
                     continue

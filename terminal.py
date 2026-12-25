@@ -1327,6 +1327,12 @@ class Terminal(QWidget):
         for field in (self.cyclehead,self.cyclenote,self.cyclelast):
             field.setWordWrap(True)
             panel.addWidget(field)
+        self.pause_enabled=True
+        self.pausebox=QCheckBox('Zarar koruması • 2 stop / 24 sa')
+        self.pausebox.setChecked(True)
+        self.pausebox.setToolTip('Yalnızca yeni oturumu etkiler. Pozisyon stopu ve ilk stopta oturum sonu değişmez.')
+        self.pausebox.clicked.connect(self.change_pause)
+        l.addWidget(self.pausebox)
         self.riskline=label('',12,G,True);self.riskline.setWordWrap(True);l.addWidget(self.riskline)
         self.planbox=card(l,0,10)
         self.planbox.parentWidget().setStyleSheet('QFrame#panel{background:#112339;border:1px solid #25425a;border-radius:10px}')
@@ -1774,18 +1780,37 @@ class Terminal(QWidget):
             field.setText('••••' if hidden else '—' if value is None else f'{value:+.4f}')
             field.setStyleSheet('background:transparent;color:'+(SUB if hidden or value is None else color(value)))
 
+    def change_pause(self,enabled):
+        if self.trading or self.child or C.lock.exists() or self.old:
+            self.pausebox.setChecked(self.pause_enabled)
+            return
+        if not enabled:
+            reply=QMessageBox.question(self,'Alım molası',
+                'Yalnızca bir sonraki oturum için iki stop sonrası mola kapatılsın mı?\n'
+                'Bekleme süresi dolmadan gerçek alım başlatabilirsiniz. Kayıplar artabilir.\n'
+                'Pozisyon stopu korunur. İlk stopta oturum biter. Bu seçim işlem başlatmaz.',
+                QMessageBox.Yes|QMessageBox.No,QMessageBox.No)
+            enabled=reply!=QMessageBox.Yes or self.trading or self.child is not None or C.lock.exists() or self.old
+        self.pause_enabled=bool(enabled)
+        self.pausebox.setChecked(self.pause_enabled)
+        self.guard()
+
+    def reset_pause(self):
+        self.pause_enabled=True
+        self.pausebox.setChecked(True)
+
     def render_summary(self):
         self.draw_session()
         available=C.vault.exists() or self.testmode
         self.overview.setVisible(available)
         data=self.summarydata if available else None
         self.summarytime.setText(pnl.stamp(data[0])[-8:] if data else '')
-        paused=C.entry_pause()
+        paused=C.entry_pause(pause_enabled=self.pause_enabled)
         text='PİYASA İZLEME' if not available else ('EMİR TAKİBİ' if self.order and self.trading else 'EMİR KONTROLÜ' if self.order else 'YENİ ALIM KAPALI' if paused else 'OTURUM AÇIK' if self.trading else 'İZLEME')
         self.modebadge.setText('●  '+text)
         self.modebadge.setStyleSheet('color:'+(G if paused else A))
-        self.riskline.setVisible(bool(paused and available))
-        self.riskline.setText(paused)
+        self.riskline.setVisible(bool((paused or not self.pause_enabled) and available))
+        self.riskline.setText(paused or ('Alım molası kapalı • Yalnızca bu oturum • İlk stopta biter' if not self.pause_enabled else ''))
         values=[None,None];note='Bu cihazda API bağlantısı yok.' if not available else 'Rapor bekleniyor…'
         if data:
             _,rows,warnings=data
@@ -1804,7 +1829,8 @@ class Terminal(QWidget):
             widget.setStyleSheet('color:'+(SUB if hidden else color(n)))
     def guard(self):
         self.render_summary()
-        pause=C.entry_pause() if not C.lock.exists() and C.vault.exists() else ''
+        self.pausebox.setEnabled(not (self.trading or self.child or self.old or C.lock.exists()))
+        pause=C.entry_pause(pause_enabled=self.pause_enabled) if not C.lock.exists() and C.vault.exists() else ''
         self.budgetbtn.setEnabled(not self.trading)
         blocked=bool(pause) or self.old or self.trading or self.testmode or self.child is not None
         self.accept.setEnabled(not blocked and self.stack.currentIndex()==0 and C.vault.exists())
@@ -1815,15 +1841,18 @@ class Terminal(QWidget):
         self.accept.setVisible(not self.trading and self.stack.currentIndex()==0 and C.vault.exists() and not pause)
         self.halt.setVisible(self.trading)
         self.accept.setText('Devam Et  •  Emir kontrolü' if C.lock.exists() else ('Sürekli başlat  •  Gerçek işlem' if self.loopmode.isChecked() else 'Devam Et  •  Gerçek işlem'))
+        if not self.pause_enabled and not C.lock.exists():
+            self.accept.setText(('Sürekli başlat' if self.loopmode.isChecked() else 'Başlat')+' • Gerçek işlem • Mola kapalı')
         if self.old:self.notice.setText('Önceki sürüm açık. Bu ekran izleme modunda.')
         elif not self.trading and not C.vault.exists():self.notice.setText('Piyasa izleme   •   Hesap bağlı değil.')
         elif not self.trading and C.lock.exists():self.notice.setText('Takip yeniden denenecek. Yeni alım kapalı.' if self.recheck else 'Önceki emir doğrulanacak. Bu adım yeni alım açmaz.')
-        elif not self.trading and pause:self.notice.setText('Alım molası aktif. Piyasa takibi sürüyor.')
+        elif not self.trading and pause:self.notice.setText('Alım molası aktif • İşlem sekmesinden yönetebilirsiniz.' if 'stop / 24 sa' in pause else pause)
         elif not self.trading and self.lastfailure:
             self.notice.setText(self.lastfailure)
         elif not self.trading:
             self.notice.setText(('Gerçek işlem   •   ' +self.maxtext.text()) if self.stack.currentIndex()==0 else 'Başlatmak için İşlem sekmesindeki tutarları inceleyin.')
     def reset_summary(self):
+        self.reset_pause()
         if self.walletwin:self.walletwin.close()
         self.accountrev=getattr(self,'accountrev',0)+1
         self.summarydata=self.period=None;self.nextsummary=0
@@ -1854,7 +1883,9 @@ class Terminal(QWidget):
     def start(self,track_only=False):
         if track_only and not C.lock.exists():return
         if self.child or self.old or self.trading or self.testmode or (not track_only and self.stack.currentIndex()!=0) or 'probe' in self.busy:return
-        if not C.lock.exists() and C.entry_pause():self.guard();return
+        if track_only or C.lock.exists():self.reset_pause()
+        pause_enabled=self.pause_enabled
+        if not C.lock.exists() and C.entry_pause(pause_enabled=pause_enabled):self.guard();return
         if C.legacy():self.old=True;self.guard();return
         self.lastfailure=None;self.trading=True;self.recovering=track_only or C.lock.exists();self.stop.clear();self.guard();self.testbtn.setEnabled(False);self.stack.widget(2).setEnabled(False)
         n=int(self.orders.currentText());amount=self.amount.currentText();existing=self.recovering;quick=self.netexit.isChecked()
@@ -1870,7 +1901,7 @@ class Terminal(QWidget):
                 if existing:
                     resume(keys,self.bus,self.stop)
                 elif not C.lock.exists():
-                    C.trade(keys,self.stop,TradeBus(self.bus),n,amount,quick=quick,continuous=continuous)
+                    C.trade(keys,self.stop,TradeBus(self.bus),n,amount,quick=quick,continuous=continuous,pause_enabled=pause_enabled)
                 else:raise ValueError('Emir kontrolü gerekli')
             except Exception as e:
                 self.bus.put(('tradeerror',friendly(e),0))
@@ -2132,6 +2163,7 @@ class Terminal(QWidget):
                 if not self.lastfailure:self.foot.setText(self.notice.text())
                 self.nextopen=self.nextsummary=0
                 self.trading=False;self.recovering=False
+                self.reset_pause()
                 if self.loopmode.isChecked():
                     failure=self.lastfailure
                     self.loopmode.setChecked(False)
