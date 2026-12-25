@@ -802,7 +802,7 @@ class Comparison(QWidget):
         root.addWidget(self.range)
         self.stats=table(['Strateji','Pozisyon','Kapanan','Başarı','Net K/Z','Açık ≈','Toplam ≈','En kötü','Düşüş','Ücret','Kayma'])
         self.normal_headers=self.stats.model().headers
-        self.stats.setFixedHeight(206)
+        self.stats.setFixedHeight(238 if self.mode.currentIndex()==4 else 206)
         self.stats.setFont(fnt(12))
         root.addWidget(self.stats)
         notes=card(root,pad=11)
@@ -848,6 +848,7 @@ class Comparison(QWidget):
         if not self.isVisible():return
         matched=self.mode.currentIndex()==2
         rotate=self.mode.currentIndex()==4
+        self.stats.setFixedHeight(238 if rotate else 206)
         self.rotateguide.setVisible(rotate)
         self.guide.setVisible(not matched and not rotate)
         self.trialguide.setVisible(matched)
@@ -919,6 +920,15 @@ class Comparison(QWidget):
         self.extra.setText(f"Tek yer doluyken çiftte kapanan {a['matched']}   •   Kaçan +{a['missed']:.4f}   /   Önlenen zarar {a['avoided']:.4f} USDT   •   Dinamikte geri verilen kâr {trial.books[3]['giveback']:.4f}")
         if trial.paused or (not fresh and any(a['pos'] for a in trial.books)):
             self.edge.setText('Fiyat eksik veya eski   •   Etkilenen sanal hesaplar yeni giriş için güncel fiyat bekliyor.')
+        timed=trial.books[opportunity.ROTATE]
+        status='Yeni sinyal bekleniyor'
+        for symbol,pos in timed['pos'].items():
+            minutes=max(0,(pos['time']-pos['opened'])//60000)
+            status=f'{symbol} • {minutes} dk • '
+            if not fresh or opportunity.ROTATE in trial.paused:status+='Fiyat bekleniyor'
+            elif minutes<120:status+=f'{120-minutes} dk kaldı'
+            else:status+='Net %0,10 bekleniyor'
+        self.extra.setText(self.extra.text()+f"\nSanal 2 sa   •   {status}   /   {timed['timed']} süre çıkışı   •   Net {timed['timed_net']:+.4f} USDT")
         pending=[f'{s} +%{move:.2f} ({speed:.1f}×)' for s,ts,_,move,speed in trial.pending[:3] if 0<=now-ts<=60000]
         self.bursts.setText('Yeni sinyaller   •   '+'   /   '.join(pending) if pending else 'USDT   •   40–85 sn içinde ≥ %0,30 artış, ≥ 30 işlem, ≥ 3× hız ve ≤ %0,15 makas aranıyor.')
         fill(self.log,[[pnl.stamp(ts)[:5]+' '+pnl.stamp(ts)[-8:],name,s,reason,'2' if second else '1',fmt(price),f'{move:+.2f}',f'{speed:.1f}',money(net)]

@@ -2,6 +2,14 @@
 
 Windows için Binance Spot terminali. Piyasa taraması ve mum grafikleri anahtarsız çalışır. Gerçek emir gönderebilir. Kâr garantisi yoktur. İşlem tutarının tamamı kaybedilebilir.
 
+## 4.10.0 • Süreye bağlı sanal çıkış
+
+Tarama → Karşılaştır → Fırsat radarı → Süre • 2 sa. Bu bağımsız sanal hesap 30 USDT ile başlar ve tek paritede 7 USDT kullanır. Daha önceki beş sanal modelin geçmişi korunur. Yeni satırın başlangıcı daha geç olabilir.
+
+İki saatten sonra güncel alış kotasyonundan tahmini satış, giriş ve çıkış maliyetlerinden sonra en az %0,10 net getiri sağlarsa sanal çıkış yapılır. Normal hedef ve stop öncelikleri korunur. Fiyat yetersizken süre tek başına satışa yol açmaz. Stop zarar yazabilir. Süre çıkışından sonra aynı parite beş dakika atlanır. Boşalan yer en erken sonraki örnekte uygun sinyale açılır. Gerçek emirler ve açık pozisyonlar bu deneye dahil değildir.
+
+Normal maliyetlerde 22 sanal süre çıkışı toplam +0,314 USDT üretti. Buna karşın bütün portföy, süre sınırı olmayan tek pozisyonlu modelden toplam 0,248 USDT geride kaldı. Bunlar daha önce incelenen iki arşivdeki dokuz farklı kesitin toplamlarıdır. Canlı kullanım için avantaj kanıtlanmadı.
+
 ## 4.9.0 • Sanal strateji denetimi
 
 Başlat menüsünde CODEGA RADAR - BOT → Sanal Strateji Raporu. Kurulumla gelen çevrimdışı rapor, 2025 ilk çeyreğinde sekiz paritede yapılan ayrı geçmiş testi gösterir. Gerçek hesap getirisi içermez. Filtre üç dönemin üçünde de zarar etti. Gerçek emir kararlarına eklenmedi.

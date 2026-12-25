@@ -163,7 +163,7 @@ class OpportunityTests(unittest.TestCase):
         self.pulse(100000,prices)
         self.assertEqual(self.m.events,[])
         self.pulse(115000,prices)
-        self.assertEqual([len(b['pos']) for b in self.m.books],[1,2,1,2,0])
+        self.assertEqual([len(b['pos']) for b in self.m.books],[1,2,1,2,0,1])
         self.assertAlmostEqual(self.op.snapshot(self.m.books[1],115000)['cash'],30-14*1.001)
         self.assertAlmostEqual(self.op.snapshot(self.m.books[2],115000)['cash'],30-14*1.001)
         self.assertEqual(self.m.seen,3)

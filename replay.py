@@ -66,12 +66,12 @@ def screen(signal, bar, slip):
     return 'keep'
 
 
-def replay(data, window, slip=op.SLIP, *, delay=0, filtered=False, _frames=None):
+def replay(data, window, slip=op.SLIP, *, delay=0, filtered=False, _frames=None, rotation=False):
     if delay not in (0,1):
         raise ValueError("Expected zero or one delayed bar")
     sim = op.Opportunities(slip=slip)
     sample = next(iter(data.values()))
-    books = sim.books[:4]
+    books = [(i,sim.books[i]) for i in ((0,op.ROTATE) if rotation else range(4))]
     counts = dict(keep=0,cost=0,fade=0)
     for j in range(*window):
         now = sample[j][0]
@@ -96,15 +96,15 @@ def replay(data, window, slip=op.SLIP, *, delay=0, filtered=False, _frames=None)
         for s,*_ in signals:
             price = float(data[s][j][1])
             quotes[s] = (now,price*(1-HALF),price*(1+HALF))
-        for i,a in enumerate(books):
+        for i,a in books:
             sim.enter(i,a,signals,quotes,now,max_age=90000+delay*BAR)
             for s in list(a['pos']):
                 bar = data[s][j]
                 o,h,l,c = [float(x)*(1-HALF) for x in bar[1:5]]
-                sim.exit(i,a,s,bar[6],c,l,h,o,HALF)
+                sim.exit(i,a,s,bar[6],c,l,h,o,HALF,open_time=bar[0])
             sim.mark(a,sample[j][6])
     results = []
-    for i,a in enumerate(books):
+    for i,a in books:
         if not isclose(a['gross']-a['spread_cost']-a['slippage']-a['closed_fees'],
                        a['net'],abs_tol=1e-9):
             raise ArithmeticError('Paper ledger mismatch')
@@ -114,6 +114,9 @@ def replay(data, window, slip=op.SLIP, *, delay=0, filtered=False, _frames=None)
             fees=a['closed_fees'],net=a['net'],open_count=len(a['pos']),
             mark=snap['mark'],total=snap['total'],dd_pct=a['dd'],matched=a['matched'],
             missed=a['missed'],avoided=a['avoided'],giveback=a['giveback'],slow=a['slow']))
+    if rotation:
+        for row,(_,a) in zip(results,books):
+            row.update(timed=a['timed'],timed_net=a['timed_net'])
     if filtered:
         for row in results:
             row.update(counts)

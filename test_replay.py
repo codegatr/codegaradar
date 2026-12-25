@@ -53,6 +53,59 @@ class LedgerTests(unittest.TestCase):
             with self.assertRaises(TypeError):
                 op.assert_valid(clean)
 
+    def test_rotation_threshold_and_next_symbol(self):
+        self.opened()
+        t=115000+op.HOLD
+        a=self.sim.books[op.ROTATE]
+        self.tick(t-1,{'A':10.06})
+        self.assertIn('A',a['pos'])
+        self.tick(t,{'A':10.04})
+        self.assertIn('A',a['pos'])
+        self.tick(t+15000,{'A':10.06,'B':20},'AB')
+        self.assertEqual(a['timed'],1)
+        self.assertGreaterEqual(a['timed_net'],7.007*.001)
+        self.assertFalse(a['pos'])
+        self.assertIn('A',self.sim.books[0]['pos'])
+        self.tick(t+30000,{'A':10.06,'B':20})
+        self.assertEqual(list(a['pos']),['B'])
+
+    def test_rotation_stop_preserved(self):
+        self.opened()
+        self.tick(115000+op.HOLD,{'A':9})
+        a=self.sim.books[op.ROTATE]
+        self.assertEqual((a['closed'],a['timed']),(1,0))
+        self.assertLess(a['net'],0)
+
+    def test_rotation_uses_open_not_later_close(self):
+        self.opened()
+        t=115000+op.HOLD
+        a=self.sim.books[op.ROTATE]
+        self.sim.exit(op.ROTATE,a,'A',t+899999,10.06,10,10.06,10,open_time=t)
+        self.assertIn('A',a['pos'])
+        self.sim.exit(op.ROTATE,a,'A',t+1799999,9,9,10.06,10.06,open_time=t+900000)
+        self.assertEqual(a['timed'],1)
+
+    def test_rotation_restart_and_migration(self):
+        import tempfile,json
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            p=Path(folder)/'paper.json'
+            self.sim=op.Opportunities(p)
+            self.opened()
+            self.sim=op.Opportunities(p)
+            self.assertEqual(self.sim.books[op.ROTATE]['pos']['A']['opened'],115000)
+            old=json.loads(p.read_text('utf8'))
+            old['version']=2
+            old['books'].pop()
+            for a in old['books']:
+                for k in ('timed','timed_net','rest'):del a[k]
+                for pos in a['pos'].values():del pos['opened']
+            p.write_text(json.dumps(old),'utf8')
+            migrated=op.Opportunities(p)
+            self.assertFalse(migrated.error)
+            self.assertIn('A',migrated.books[0]['pos'])
+            self.assertFalse(migrated.books[op.ROTATE]['pos'])
+
     def test_no_slot_reuse_in_same_batch(self):
         self.opened()
         self.tick(130000,{'A':11,'B':20})

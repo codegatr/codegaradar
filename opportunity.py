@@ -6,16 +6,19 @@ START=30.
 FEE=.001
 SLIP=.0005
 DAY=86400000
+ROTATE=5
+HOLD=7200000
+NET_FLOOR=.001
 MODES=(('Tek • 7',1,7.,False),('Çift • 7',2,7.,False),
        ('Tek • 14',1,14.,False),('Çift • dinamik',2,7.,True),
-       ('Emir beklerken',1,7.,False))
+       ('Emir beklerken',1,7.,False),('Süre • 2 sa',1,7.,False))
 
 
 def account():
     return dict(pos={},net=0.,closed=0,wins=0,peak=START,dd=0.,stops=[],secondary=0.,
                 secondary_count=0,secondary_wins=0,fees=0.,peak_slots=0,
                 gross=0.,spread_cost=0.,slippage=0.,closed_fees=0.,giveback=0.,
-                missed=0.,avoided=0.,matched=0,slow=0)
+                missed=0.,avoided=0.,matched=0,slow=0,timed=0,timed_net=0.,rest={})
 
 
 def proceeds(p,bid):
@@ -64,6 +67,11 @@ class Opportunities:
         if path and path.exists():
             try:
                 data=json.loads(path.read_text('utf8'))
+                if data.get('version')==2 and len(data['books'])==ROTATE:
+                    for old in data['books']:
+                        old.update(timed=0,timed_net=0.,rest={})
+                    data['books'].append(account())
+                    data['version']=3
                 assert_valid(data)
                 self.books=data['books']
                 self.events=data['events']
@@ -79,7 +87,7 @@ class Opportunities:
         if not self.path:return
         try:
             tmp=self.path.with_suffix('.tmp')
-            state=dict(version=2,books=self.books,events=self.events,cool=self.cool,
+            state=dict(version=3,books=self.books,events=self.events,cool=self.cool,
                        started=self.started,last=self.last,seen=self.seen)
             tmp.write_text(json.dumps(state,allow_nan=False),'utf8')
             tmp.replace(self.path)
@@ -95,14 +103,16 @@ class Opportunities:
         _,capacity,size,_=MODES[i]
         a['stops']=[t for t in a['stops'] if t>now-DAY]
         if len(a['stops'])>=2:return
+        if i==ROTATE:
+            a['rest']={s:t for s,t in a['rest'].items() if t>now}
         for s,stamp,ref,move,speed in signals:
             if len(a['pos'])>=capacity or snapshot(a,now)['cash']<size*(1+FEE):break
             q=quotes.get(s)
-            if s in a['pos'] or not valid(q,now) or not stamp<q[0]<=stamp+max_age:continue
+            if s in a['rest'] or s in a['pos'] or not valid(q,now) or not stamp<q[0]<=stamp+max_age:continue
             ts,bid,ask=q
             if ask>bid*1.0015 or abs(ask/ref-1)>.003:continue
             entry=ask*(1+self.slip)
-            p=dict(time=ts,bid=bid,entry=entry,ask=ask,mid=(ask+bid)/2,slip=self.slip,
+            p=dict(opened=ts,time=ts,bid=bid,entry=entry,ask=ask,mid=(ask+bid)/2,slip=self.slip,
                    blocked=i==1 and 0 not in self.paused and blocked(self.books[0],s,now),cost=size*(1+FEE),units=size/entry,
                    second=bool(a['pos']),peak=bid,down=0,move=move,speed=speed)
             a['pos'][s]=p
@@ -110,7 +120,7 @@ class Opportunities:
             a['peak_slots']=max(a['peak_slots'],len(a['pos']))
             self.record(i,ts,s,'Alım',p,entry)
 
-    def exit(self,i,a,s,ts,bid,low,high,opening=None,half_spread=0.):
+    def exit(self,i,a,s,ts,bid,low,high,opening=None,half_spread=0.,*,open_time=None):
         p=a['pos'][s]
         if ts<=p['time']:return
         if not 0<low<=bid<=high or not isfinite(high) or not 0<=half_spread<1:return
@@ -124,9 +134,16 @@ class Opportunities:
         p['down']=p['down']+1 if bid<p['bid'] else 0
         p.update(time=ts,bid=bid,peak=max(previous,high))
         # An opening print is ordered before the unknown intra-bar path.
+        # A historical open occurs before the candle low. Never use its future close.
+        decision=ts if opening is None else open_time
+        quote=bid if opening is None else opening
         if opening is not None and not dynamic and opening>=target:
             reason='Hedef'
             raw=target
+        elif (i==ROTATE and decision is not None and p['opened']+HOLD<=decision<=ts and quote<target
+              and proceeds(p,quote)>=p['cost']*NET_FLOOR):
+            reason='Süre • net'
+            raw=quote
         elif low<=stop:
             reason='İz stop' if armed else 'Stop'
             raw=min(stop,opening if opening is not None else bid)
@@ -138,6 +155,10 @@ class Opportunities:
             raw=bid
         else:return
         net=proceeds(p,raw)
+        if reason=='Süre • net':
+            a['timed']+=1
+            a['timed_net']+=net
+            a['rest'][s]=decision+300000
         a['net']+=net
         a['closed']+=1
         a['wins']+=int(net>0)
@@ -162,7 +183,7 @@ class Opportunities:
             a['secondary_count']+=1
             a['secondary_wins']+=int(net>0)
         del a['pos'][s]
-        self.record(i,ts,s,reason,p,raw*(1-p['slip']),net)
+        self.record(i,decision if reason=='Süre • net' else ts,s,reason,p,raw*(1-p['slip']),net)
 
     @staticmethod
     def mark(a,now):
@@ -219,7 +240,7 @@ class Opportunities:
 
 
 def assert_valid(data):
-    if data['version']!=2 or len(data['books'])!=len(MODES):raise ValueError()
+    if data['version']!=3 or len(data['books'])!=len(MODES):raise ValueError()
     for key in ('last','started','seen'):
         if not isinstance(data[key],int) or data[key]<0:raise ValueError()
     if not isinstance(data['cool'],dict) or any(not isinstance(v,int) for v in data['cool'].values()):raise ValueError()
@@ -239,7 +260,10 @@ def assert_valid(data):
         if not isclose(a['gross']-a['closed_fees']-a['spread_cost']-a['slippage'],a['net'],abs_tol=1e-8):raise ValueError()
         if not isclose(a['fees'],a['closed_fees']+len(a['pos'])*size*FEE,abs_tol=1e-8):raise ValueError()
         if not isinstance(a['stops'],list) or not all(isinstance(t,int) for t in a['stops']):raise ValueError()
+        if not isinstance(a['rest'],dict) or any(type(t)!=int for t in a['rest'].values()):raise ValueError()
+        if not 0<=a['timed']<=a['wins'] or a['timed_net']<0:raise ValueError()
         for p in a['pos'].values():
+            if a is data['books'][ROTATE] and not 0<p['opened']<=p['time']:raise ValueError()
             if not all(isfinite(p[k]) and p[k]>0 for k in ('time','entry','units','bid','cost','peak','speed','move')):raise ValueError()
             if p['time']>data['last'] or p['peak']<p['bid'] or p['down']<0:raise ValueError()
             if not isclose(p['cost'],size*(1+FEE)) or not isclose(p['units']*p['entry'],size):raise ValueError()
