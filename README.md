@@ -2,9 +2,15 @@
 
 Windows için Binance Spot terminali. Piyasa taraması ve mum grafikleri anahtarsız çalışır. Gerçek emir gönderebilir. Kâr garantisi yoktur. İşlem tutarının tamamı kaybedilebilir.
 
+## Spot cüzdan ve güncellemeler
+
+Üstte **Cüzdan** veya sistem tepsisinde **Spot cüzdan** ile açılır. Başlat menüsündeki Spot Cüzdan kısayolu veya --wallet seçeneği bağımsız görünümü açar. Sadece açıkken 30 saniyede bir sıfır olmayan Spot bakiyelerini okur. Serbest USDT ile tüm serbest varlıkların tahmini USDT değerleri farklıdır. Güncel doğrudan fiyat veya BTC, USDC, TRY, BNB, ETH ve EUR üzerinden tek ara dönüşüm kullanılır. Piyasada listelenmeyen LD kodları ve fiyatı olmayanlar toplam dışındadır. Filtrelerin etkisi tablo ile sınırlıdır. Ücret ve kayma tahmine dahil değildir.
+
+Kararlı sürüm bulunduğunda ilerleme kartı açılır. Boyut biliniyorsa indirme yüzdesi gösterilir. İmza ve emir doğrulamasından sonra yeni süreç başlar. Kartı kapatmak güncellemeyi iptal etmez. Ayarlar üzerinden tekrar görüntülenebilir. Geçiş başarısız olursa eski sürüm korunur. 4.3 öncesinden geçişlerde ilk bildirim yeni sürümün emir kontrolü sırasında görünür.
+
 ## Yeni alım filtresi
 
-4.2.0 sürümünde canlı alım oturumunda ek ön koşul uygulanır. O anki strateji taramasında en az 30 farklı USDT paritesi ve aynı döneme ait kapanmış mumlar gerekir. Son kapanışı bir saat önceki kapanıştan yüksek olanların oranı en az %60 olmalıdır. Sabit fiyat yükseliş sayılmaz. Yetersiz, geçersiz ya da eski veri yeni girişi engeller. Bu kontrol taramada ve emir hazırlığında tekrarlanır. Var olan satış emirleri, risk sınırları ve manuel başlatma korunur. Ekran taraması ile oturumun emir öncesi kontrolü farklı anlarda çalışır. Altcoin radarı ve sanal kıyaslamalar bu giriş filtresinden bağımsızdır.
+4.3.0 sürümünde canlı alım oturumunda ek ön koşul uygulanır. O anki strateji taramasında en az 30 farklı USDT paritesi ve aynı döneme ait kapanmış mumlar gerekir. Son kapanışı bir saat önceki kapanıştan yüksek olanların oranı en az %60 olmalıdır. Sabit fiyat yükseliş sayılmaz. Yetersiz, geçersiz ya da eski veri yeni girişi engeller. Bu kontrol taramada ve emir hazırlığında tekrarlanır. Var olan satış emirleri, risk sınırları ve manuel başlatma korunur. Ekran taraması ile oturumun emir öncesi kontrolü farklı anlarda çalışır. Altcoin radarı ve sanal kıyaslamalar bu giriş filtresinden bağımsızdır.
 
 ## Altcoin radarı
 
@@ -38,7 +44,7 @@ Ayarlar bölümünde **Alım ve satış bildirimleri** varsayılan olarak açık
 
 ## Kullanım
 
-[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.2.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
+[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.3.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
 
 - **Emirler → Tüm açık emirler** tüm Spot paritelerindeki emirleri gösterir. Açık emirler her sekmede 15 saniyede bir sorgulanır. Sayaca tıklayarak listeyi açabilirsiniz. Parite geçmişi açıkken 30 saniyede bir yenilenir. Başlıktaki emir sayısının yanında sorgu saati vardır.
 - **Seçili parite geçmişi** grafikteki paritenin son 50 emrini listeler. Dolan, kalan, yüzde, durum ve tetik fiyatını kontrol edin. İptal edilmiş emrin dolmayan kısmı açık emir değildir. Aynı gruptaki bağlı satışlar tek pozisyona ait olabilir.
@@ -63,7 +69,7 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.2.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.3.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
  
 ## Hızlı hareketler
 

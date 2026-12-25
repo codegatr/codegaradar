@@ -7,6 +7,63 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import updater as u
 from terminal import progress
 
+class WalletTests(unittest.TestCase):
+    def test_spot_totals(self):
+        import wallet as w,universe
+        def pair(s,q,p):return universe.Pair(s+q,s,q,(0,0,0,p))
+        markets=[pair('AAA','BTC',.01),pair('BTC','USDT',100),pair('USDT','TRY',50)]
+        balances=[dict(asset=a,free=f,locked=l) for a,f,l in [('AAA','3','2'),('TRY','50','0'),('USDT','4','1'),('ZERO','0','0'),('ZZ','10','0'),('LDUSDT','55','0')]]
+        rows=w.portfolio(balances,markets)
+        self.assertEqual(len(rows),5)
+        self.assertEqual(w.summary(rows),(11,8,3,4))
+        self.assertEqual(sum(r['value'] is None for r in rows),2)
+        self.assertEqual(w.summary(w.portfolio(balances,[])),(5,4,1,4))
+        self.assertEqual(w.summary(w.portfolio(balances[:1],[])),(None,None,None,0))
+
+    def test_read_only(self):
+        import wallet as w
+        with patch.object(w.C,'load_keys',return_value=None),patch.object(w.C,'signed',return_value={'balances':[]}) as req:
+            self.assertEqual(w.read()[1],[])
+            req.assert_called_once_with(None,'account',omitZeroBalances='true')
+
+    def test_wallet_hide(self):
+        import terminal as t
+        app=t.QApplication.instance() or t.QApplication([])
+        w=t.WalletWindow(None)
+        w.balances=[dict(asset='USDT',free='12',locked='3')]
+        w.mask.setChecked(True);w.render()
+        self.assertEqual(w.figures[0].text(),'••••')
+        self.assertEqual(w.tbl.model().index(0,2).data(),'••••')
+        w.mask.setChecked(False)
+        self.assertEqual(w.figures[0].text(),'15.0000')
+        w.close()
+        self.assertIsNone(w.balances)
+
+    def test_progress_stream(self):
+        import io
+        from unittest.mock import Mock
+        for size in (0,400000,400001):
+            stream=io.BytesIO(b'x'*400000)
+            stream.headers={'Content-Length':str(size)}
+            progress=Mock()
+            with patch.object(u.urllib.request,'urlopen',return_value=stream):
+                if size==400001:
+                    with self.assertRaises(ValueError):u.fetch('https://example.org',500000,progress)
+                else:
+                    self.assertEqual(len(u.fetch('https://example.org',500000,progress)),400000)
+                    progress.assert_called_with(400000,size)
+
+    def test_card(self):
+        import terminal as t
+        app=t.QApplication.instance() or t.QApplication([])
+        w=t.UpdateCard();w.setAttribute(t.Qt.WA_DontShowOnScreen)
+        w.display(app.primaryScreen(),'vX','a','b','c',35)
+        self.assertEqual(w.progress.value(),35)
+        w.display(app.primaryScreen(),'vX','a','b','c',finish=True,error=True)
+        self.assertFalse(w.active)
+        self.assertEqual(w.progress.value(),0)
+        w.hide()
+
 class EntryTests(unittest.TestCase):
     def rows(self,winners,n=30):
         return [(f'X{i}USDT',1,0,0,.1,'İzle',0,0,2,

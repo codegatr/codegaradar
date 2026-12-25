@@ -1,6 +1,6 @@
 ﻿#define AppName "CODEGA RADAR - BOT"
 #ifndef Version
-#define Version "4.2.0"
+#define Version "4.3.0"
 #endif
 #define Program "CODEGA-RADAR-BOT-" + Version + ".exe"
 #ifndef Payload
@@ -78,6 +78,7 @@ Source: "{#Payload}\Kilavuz.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "codega.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
+Name: "{group}\Spot Cüzdan"; Filename: "{app}\{#Program}"; Parameters: "--wallet"; WorkingDir: "{app}"; IconFilename: "{app}\codega.ico"
 Name: "{group}\{#AppName}"; Filename: "{app}\{#Program}"; WorkingDir: "{app}"; IconFilename: "{app}\codega.ico"
 Name: "{group}\24 Saatlik Kâr ve Zarar"; Filename: "{app}\{#Program}"; Parameters: "--report"; WorkingDir: "{app}"; IconFilename: "{app}\codega.ico"; Tasks: report
 Name: "{group}\Kullanım Kılavuzu"; Filename: "{app}\Kilavuz.txt"

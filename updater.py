@@ -13,7 +13,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 BRAND = 'CODEGA RADAR - BOT'
-CURRENT = '4.2.0'
+CURRENT = '4.3.0'
 REPO = 'codegatr/codegaradar'
 PUBLIC = '0329d929834de49dc253bdaa7ee505e5d50e2bbb7b3ebd24f501bb8d4e6804ec'
 
@@ -32,16 +32,29 @@ def verify(name, data, sig):
     Ed25519PublicKey.from_public_bytes(bytes.fromhex(PUBLIC)).verify(sig, payload(name,data))
 
 
-def fetch(url, limit):
+def fetch(url, limit, progress=None):
     req = urllib.request.Request(url, headers={'User-Agent':'CodegaRadarBot/'+CURRENT})
     with urllib.request.urlopen(req, timeout=25) as r:
-        data = r.read(limit+1)
+        if not progress:
+            data=r.read(limit+1)
+        else:
+            size=int(r.headers.get('Content-Length') or 0)
+            if size>limit:raise ValueError('Oversized download')
+            buf=bytearray()
+            while True:
+                part=r.read(256*1024)
+                if not part:break
+                buf.extend(part)
+                if len(buf)>limit:raise ValueError('Oversized download')
+                progress(len(buf),size)
+            if size and len(buf)!=size:raise ValueError('Short download')
+            data=bytes(buf)
     if len(data)>limit:
         raise ValueError('Oversized download')
     return data
 
 
-def check(directory, current=CURRENT):
+def check(directory, current=CURRENT, notify=None):
     try:
         info = json.loads(fetch('https://api.github.com/repos/'+REPO+'/releases/latest', 1048576))
     except urllib.error.HTTPError as e:
@@ -55,8 +68,12 @@ def check(directory, current=CURRENT):
         return None
     name = 'CODEGA-RADAR-BOT-'+tag[1:]+'.exe'
     url = 'https://github.com/'+REPO+'/releases/download/'+tag+'/'+name
+    if notify:notify('found',tag,0,0)
     sig = fetch(url+'.sig',64)
-    data = fetch(url,150*1024*1024)
+    if notify:
+        data=fetch(url,150*1024*1024,lambda done,size:notify('download',tag,done,size))
+        notify('verify',tag,0,0)
+    else:data=fetch(url,150*1024*1024)
     verify(name,data,sig)
     dest = directory/name
     if not dest.exists() or dest.read_bytes()!=data:

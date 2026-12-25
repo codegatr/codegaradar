@@ -1,4 +1,4 @@
-import insights,continuity,lab,universe
+import insights,continuity,lab,universe,wallet
 from PySide6.QtWidgets import QSystemTrayIcon,QMenu,QGridLayout
 import pnl,csv
 from PySide6.QtWidgets import QFileDialog
@@ -736,6 +736,138 @@ class SpotRadar(QWidget):
                 '—' if r[7] is None else f'{r[7]:.3f}',(r[2],G if p.fast else SUB)])
         fill(self.tbl,records)
 
+class WalletWindow(QWidget):
+    def __init__(self,owner):
+        super().__init__(owner,Qt.Window)
+        self.owner=owner;self.balances=None;self.stamp=0;self.loading=False
+        if owner is None:
+            self.feed=C.Pulse()
+            try:self.cfg=json.loads((C.folder/'ekran.json').read_text(encoding='utf8'))
+            except Exception:self.cfg={}
+            self.mov=[]
+        self.results=queue.Queue();self.rev=0
+        self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground)
+        self.setWindowTitle(updater.BRAND+'   /   Spot cüzdan')
+        self.resize(1120,650);self.setMinimumSize(920,520)
+        root=box(self,m=18,gap=13)
+        self.mask=QCheckBox('Tutarları gizle');self.mask.setChecked(bool((owner or self).cfg.get('hide')))
+        self.go=btn('Yenile',self.fetch,'main')
+        row(root,Mark(),label('Spot cüzdan',22,T,True),label('BINANCE   /   SALT OKUNUR',12,A,True),None,self.mask,self.go)
+        self.info=label('Bakiye sorgulanıyor…',12,SUB)
+        root.addWidget(self.info)
+        grid=box(None,True,10);root.addLayout(grid);self.figures=[]
+        for title,tint in [('Toplam ≈ USDT',T),('Serbest ≈ USDT',A),('Kilitli ≈ USDT',G),('Serbest USDT',B)]:
+            panel=card(grid,1,12);panel.addWidget(label(title,12,SUB,True))
+            n=label('—',20,tint,True);self.figures.append(n);panel.addWidget(n)
+        self.search=QLineEdit();self.search.setPlaceholderText('Varlık ara');self.search.setClearButtonEnabled(True)
+        self.filter=combo(['Tüm bakiyeler','Kilitli olanlar','Serbest olanlar','Değerlenemeyenler'],'Tüm bakiyeler')
+        self.count=label('',12,SUB)
+        row(root,self.search,self.filter,None,self.count)
+        self.tbl=table(['Varlık','Serbest','Kilitli','Toplam','Fiyat ≈ USDT','Değer ≈ USDT','Fiyat kaynağı'])
+        self.tbl.setFont(fnt(12));root.addWidget(self.tbl,1)
+        self.note=label('',12,G);self.note.setWordWrap(True);root.addWidget(self.note)
+        msg=label('Serbest değer, diğer coinlerin de tahmini karşılığını içerir. Serbest USDT yalnızca kullanılabilir USDT bakiyesidir. Açık emirlerdeki tutarlar kilitli olabilir. Fiyatı bulunmayan varlıklar toplama girmez.',12,SUB)
+        msg.setWordWrap(True);root.addWidget(msg)
+        self.mask.toggled.connect(self.render);self.search.textChanged.connect(self.render);self.filter.currentIndexChanged.connect(self.render)
+        self.clock=QTimer(self);self.clock.timeout.connect(self.poll);self.clock.start(300)
+        self.auto=QTimer(self);self.auto.timeout.connect(self.fetch);self.auto.start(30000)
+    def fetch(self):
+        if self.loading or not self.isVisible():return
+        if not C.vault.exists():
+            self.balances=None;self.render();self.info.setText('API sekmesinden hesabınızı bağlayın.');return
+        self.info.setText('Binance Spot bakiyeleri yenileniyor…')
+        self.loading=True;self.go.setEnabled(False)
+        rev=self.rev
+        def task():
+            try:
+                result=wallet.read()
+                if self.owner is None:
+                    try:self.mov=self.feed.fetch()
+                    except Exception:self.mov=[]
+            except Exception as exc:
+                result='-2015' if str(exc)=='Binance hata kodu -2015' else None
+            self.results.put((rev,result))
+        threading.Thread(target=task,daemon=True).start()
+    def poll(self):
+        if self.results.empty():return
+        rev,result=self.results.get()
+        if self.rev!=rev:return
+        self.loading=False;self.go.setEnabled(True)
+        denied=result=='-2015'
+        self.stamp,self.balances=result if result and not denied else (0,None)
+        self.render()
+        if denied:self.info.setText('Binance −2015 • Hesap erişimi reddedildi. API anahtarı, izinler ve IP kısıtını kontrol edin.')
+    def render(self,*_):
+        hidden=self.mask.isChecked()
+        if self.balances is None:
+            fill(self.tbl,[])
+            for f in self.figures:f.setText('—')
+            self.info.setText('Bakiye alınamadı. Bağlantıyı kontrol edin.')
+            self.note.clear();self.count.clear();return
+        feed=(self.owner or self).feed.universe
+        fresh=bool((self.owner or self).mov) and time.time()-feed.updated<=90
+        rows=wallet.portfolio(self.balances,feed.snapshot if fresh else ())
+        def num(x,money=False):
+            if hidden:return '••••'
+            if x is None:return '—'
+            if money:return '<0.0001' if 0<x<wallet.D('.0001') else f'{x:,.4f}'
+            v=format(x,'f')
+            return v.rstrip('0').rstrip('.') if '.' in v else v
+        for f,x in zip(self.figures,wallet.summary(rows)):f.setText(num(x,True))
+        self.info.setText('Bakiye   '+time.strftime('%H:%M:%S',time.localtime(self.stamp))+'    •    Fiyat   '+(time.strftime('%H:%M:%S',time.localtime(feed.updated)) if fresh else 'bekleniyor')+'    •    Bakiyeler 30 saniyede bir yenilenir')
+        self.note.setText(('Kısmi toplam   •   '+str(sum(r['value'] is None for r in rows))+' varlık dahil değil. ' if any(r['value'] is None for r in rows) else '')+'Earn tutarları ayrı tutulur. İşlem masrafları tahmine dahil değildir.')
+        mode=self.filter.currentIndex();q=self.search.text().strip().casefold()
+        selected=[r for r in rows if q in r['asset'].casefold() and (True,r['locked']>0,r['free']>0,r['value'] is None)[mode]]
+        self.count.setText(f'{len(selected)} / {len(rows)} varlık')
+        fill(self.tbl,[[r['asset'],(num(r['free']),A),(num(r['locked']),G if r['locked'] else SUB),num(r['total']),num(r['price']),num(r['value'],True),r['route']] for r in selected])
+    def closeEvent(self,e):
+        self.rev+=1;self.loading=False;self.balances=None;self.go.setEnabled(True);self.render();e.accept()
+
+class UpdateCard(QWidget):
+    def __init__(self):
+        super().__init__(None,Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint|Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_ShowWithoutActivating);self.setAttribute(Qt.WA_QuitOnClose,False)
+        self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground)
+        self.setFixedSize(438,202)
+        root=box(self,gap=9,m=18)
+        self.title=label('CODEGA   /   GÜNCELLEME',12,A,True)
+        row(root,self.title,None,btn('×',self.dismiss))
+        self.message=label('',18,T,True);root.addWidget(self.message)
+        self.detail=label('',12,SUB);self.detail.setWordWrap(True);root.addWidget(self.detail)
+        self.progress=QProgressBar();self.progress.setTextVisible(False);self.progress.setFixedHeight(6)
+        self.progress.setStyleSheet('QProgressBar{border:0;background:#213650;border-radius:3px}QProgressBar::chunk{background:#50eac5;border-radius:3px}')
+        root.addWidget(self.progress)
+        self.stage=label('',11,B,True);root.addWidget(self.stage)
+        self.timeout=QTimer(self);self.timeout.setSingleShot(True);self.timeout.timeout.connect(self.hide)
+        self.pulse=QTimer(self);self.pulse.timeout.connect(self.animate)
+        self.phase=0;self.caption=''
+        self.muted=False;self.active=False
+    def animate(self):
+        self.phase=(self.phase+1)%4
+        self.stage.setText(self.caption+'  '+('· '*self.phase))
+    def hideEvent(self,e):
+        self.pulse.stop()
+        super().hideEvent(e)
+    def dismiss(self):
+        self.muted=True;self.hide()
+    def display(self,screen,tag,headline,detail,step,percent=None,finish=False,error=False):
+        self.timeout.stop()
+        self.active=not finish
+        self.title.setText('CODEGA   /   '+tag)
+        self.message.setText(headline)
+        self.detail.setText(detail)
+        self.caption=step;self.stage.setText(step)
+        self.pulse.stop()
+        self.stage.setStyleSheet('color:'+(R if error else B))
+        self.progress.setRange(0,0 if percent is None and not finish else 100)
+        self.progress.setValue(0 if error else 100 if finish else min(100,percent or 0))
+        if not self.muted or error:
+            area=screen.availableGeometry()
+            self.move(area.right()-self.width()-20,area.top()+22)
+            self.show()
+        if finish:self.timeout.start(12000 if error else 7000)
+        elif self.isVisible():self.pulse.start(300)
+
 class Terminal(QWidget):
     def __init__(self):
         super().__init__();self.setObjectName('base');self.setAttribute(Qt.WA_StyledBackground);self.setWindowTitle(updater.BRAND+' '+updater.CURRENT);self.resize(1550,890);self.setMinimumSize(1120,680)
@@ -788,6 +920,8 @@ class Terminal(QWidget):
         self.net=label('●  Başlatılıyor',12,G,True);self.clock=label('',13,SUB,True)
         head.addWidget(self.net);head.addWidget(self.clock)
         self.lastfailure=None;self.reportwin=None;self.nextsummary=0;self.summarydata=None
+        self.walletwin=None
+        head.addWidget(btn('Cüzdan',self.showwallet))
         head.addWidget(btn('Raporlar',self.showreport,'main'))
         self.reloadbtn=btn('Yenile',self.refresh);head.addWidget(self.reloadbtn)
         self.simple=btn('Sade görünüm',self.toggle_simple)
@@ -894,6 +1028,7 @@ class Terminal(QWidget):
         self.accept=btn('Devam Et  •  Gerçek işlem',self.start,'main');self.accept.setMinimumHeight(41);right.addWidget(self.accept)
         self.halt=btn('Yeni alımları durdur',self.haltfn,'stop');self.halt.setEnabled(False);right.addWidget(self.halt)
         settings.addWidget(label('Ekran ve bildirim',17,T,True))
+        self.upcard=UpdateCard();self.manual_check=False;self.newtag=''
         self.nextupdate=0;self.pending=None;self.cached_checked=False;self.child=None;self.retiring=False;self.recheck=0
         self.updateinfo=label('GitHub sürümü denetleniyor…',12,SUB)
         self.updateinfo.setWordWrap(True);settings.addWidget(self.updateinfo)
@@ -966,6 +1101,7 @@ class Terminal(QWidget):
         self.tray.setToolTip(updater.BRAND)
         self.menu=QMenu(self)
         self.menu.addAction('Radarı aç',self.reveal)
+        self.menu.addAction('Spot cüzdan',self.showwallet)
         self.menu.addAction('İşlem geçmişi',self.showreport)
         self.menu.addSeparator()
         self.menu.addAction('Botu tamamen kapat',self.finish)
@@ -998,12 +1134,18 @@ class Terminal(QWidget):
         super().resizeEvent(e)
         if hasattr(self,'market'):
             width=e.size().width()
-            self.version.setVisible(width>=1510);self.clock.setVisible(width>=1660)
-            self.net.setVisible(width>=1360);self.reloadbtn.setVisible(width>=1200)
+            self.version.setVisible(width>=1510);self.clock.setVisible(width>=1850)
+            self.net.setVisible(width>=1510);self.reloadbtn.setVisible(width>=1290)
             compact=e.size().width()<1330
             self.market.setColumnHidden(2,compact)
             self.market.setColumnWidth(0,89 if compact else 101)
             self.orbit.setMaximumHeight(120 if e.size().height()<760 else 190)
+    def showwallet(self):
+        if self.walletwin is None:self.walletwin=WalletWindow(self)
+        w=self.walletwin
+        if self.cfg.get('hide'):w.mask.setChecked(True)
+        w.showNormal();w.raise_();w.activateWindow();w.fetch()
+
     def showreport(self):
         if self.reportwin is None:self.reportwin=ProfitReport(self,self.cfg.get('hide',False))
         if self.cfg.get('hide'):self.reportwin.mask.setChecked(True)
@@ -1089,6 +1231,7 @@ class Terminal(QWidget):
         if not self.testmode:
             try:self.settings.write_text(json.dumps(self.cfg,ensure_ascii=False),encoding='utf8')
             except OSError:self.foot.setText('Ayarlar kaydedilemedi.')
+        if opts['hide'] and self.walletwin:self.walletwin.mask.setChecked(True)
         if opts['hide']:self.teststatus.clear()
         if opts['hide'] or not opts['alerts']:self.alerts.clear()
         self.orderdisplay()
@@ -1268,6 +1411,7 @@ class Terminal(QWidget):
         elif not self.trading:
             self.notice.setText(('Gerçek işlem   •   ' +self.maxtext.text()) if self.stack.currentIndex()==0 else 'Başlatmak için İşlem sekmesindeki tutarları inceleyin.')
     def reset_summary(self):
+        if self.walletwin:self.walletwin.close()
         self.accountrev=getattr(self,'accountrev',0)+1
         self.summarydata=self.period=None;self.nextsummary=0
         if self.reportwin:self.reportwin.close();self.reportwin=None
@@ -1318,7 +1462,30 @@ class Terminal(QWidget):
     def haltfn(self):
         self.recheck=0;self.stop.set();self.halt.setEnabled(False);self.notice.setText('Yeni alımlar durdu. Gönderilmiş emirler Binance’te kalır.')
     def updateNow(self):
-        self.nextupdate=0
+        self.upcard.muted=False
+        if self.upcard.active:
+            self.upcard.show();return
+        self.manual_check=True
+        self.upcard.display(self.screen(),'v'+updater.CURRENT,'Sürüm denetleniyor','GitHub üzerindeki son kararlı sürüm aranıyor.','1 / 5    •    Kontrol')
+        if 'update' not in self.busy:self.nextupdate=0
+
+    def update_progress(self,stage,tag,done,total):
+        self.newtag=tag
+        card=self.upcard
+        title='v'+updater.CURRENT+'   →   '+tag
+        if stage=='found':
+            if not self.manual_check:card.muted=False
+            card.display(self.screen(),title,'Yeni sürüm bulundu','İndirme başlıyor. Mevcut sürüm çalışmaya devam ediyor.','1 / 5    •    Yeni sürüm')
+        elif stage=='download':
+            percent=int(100*done/total) if total else None
+            amount=f'{done/1048576:.1f} MB'+(f' / {total/1048576:.1f} MB    •    %{percent}' if total else '')
+            card.display(self.screen(),title,'Güncelleme indiriliyor',amount,'2 / 5    •    İndirme',percent)
+        elif stage=='verify':
+            card.display(self.screen(),title,'İmza doğrulanıyor','İndirilen dosyanın yayıncı imzası kontrol ediliyor.','3 / 5    •    Doğrulama')
+
+    def update_failure(self,reason):
+        self.upcard.display(self.screen(),'v'+updater.CURRENT,reason,'Mevcut sürüm çalışmaya devam ediyor. Otomatik olarak yeniden denenecek.','Güncelleme tamamlanamadı',finish=True,error=True)
+
     def updates(self,now):
         if self.testmode or not getattr(sys,'frozen',False):return
         if self.retiring:return
@@ -1329,6 +1496,7 @@ class Terminal(QWidget):
                 self.setEnabled(True);self.guard()
                 self.updateinfo.setText('Devir doğrulanamadı. Mevcut sürüm çalışıyor.')
                 self.foot.setText(self.updateinfo.text())
+                self.update_failure('Sürüm geçişi doğrulanamadı')
             elif self.ready.exists():
                 self.retiring=True
                 self.stop.set()
@@ -1341,26 +1509,32 @@ class Terminal(QWidget):
         if self.pending:
             if self.old or 'probe' in self.busy or self.key.text() or self.secret.text():
                 self.updateinfo.setText('Güncelleme hazır. Önceki sürüm veya API girişi bekleniyor.')
+                self.upcard.detail.setText(self.updateinfo.text())
                 return
             if not C.transition.acquire(blocking=False):
                 self.updateinfo.setText('Emir kaydı tamamlanınca güncellenecek.')
+                self.upcard.detail.setText(self.updateinfo.text())
                 return
             try:
                 self.ready=C.folder/('ready-'+uuid.uuid4().hex)
                 self.child=updater.launch(self.pending,self.ready.name)
                 self.deadline=now+100;self.setEnabled(False)
+                if self.installed:self.upcard.display(self.screen(),self.newtag,'Yeni sürüm başlatılıyor','Açık emir kaydı varsa doğrulanacak. Hazır olana kadar eski sürüm korunur.','4 / 5    •    Güvenli geçiş')
                 self.updateinfo.setText('Yeni sürüm açık emir kaydını denetliyor…')
                 self.foot.setText(self.updateinfo.text())
             except Exception:
                 C.transition.release()
                 self.pending=None;self.child=None;self.setEnabled(True)
                 self.updateinfo.setText('Güncelleme başlatılamadı.')
+                self.update_failure('Yeni sürüm açılamadı')
         elif now>=self.nextupdate and 'update' not in self.busy:
             self.nextupdate=now+900
             self.updateinfo.setText('GitHub sürümü denetleniyor…')
             directory=Path(sys.executable).parent
             first=not self.cached_checked;self.cached_checked=True
-            self.launch('update',lambda:(updater.cached(directory) if first else None) or updater.check(directory))
+            def notify(*progress):
+                self.bus.put(('update_progress',progress,0))
+            self.launch('update',lambda:(updater.cached(directory) if first else None) or updater.check(directory,notify=notify))
     def titleinfo(self):
         self.setWindowTitle(updater.BRAND+' '+updater.CURRENT+'   /   Binance Spot Radar'+('   |   Yalnızca takip' if self.recovering else '')+self.orderhint+'    •    '+self.scanstamp)
     def step(self):
@@ -1386,8 +1560,17 @@ class Terminal(QWidget):
                     self.prices=v[1];self.quoted=int(time.time()*1000)
                 elif not v:self.quoted=0
                 self.draw_session()
+            elif kind=='update_progress':
+                self.update_progress(*v)
             elif kind=='update':
                 self.pending=v
+                if v:
+                    self.newtag='v'+v[0].stem.removeprefix('CODEGA-RADAR-BOT-')
+                    if not self.upcard.active:self.upcard.muted=False
+                    self.upcard.display(self.screen(),self.newtag,'Güncelleme hazır','Dosya doğrulandı. Geçiş için emir kaydı kontrol ediliyor.','3 / 5    •    İmza doğrulandı')
+                elif err and (self.upcard.active or self.manual_check):self.update_failure('Güncelleme doğrulanamadı')
+                elif self.manual_check:self.upcard.display(self.screen(),'v'+updater.CURRENT,'Güncelsiniz','Yeni bir kararlı sürüm bulunamadı.','Denetim tamamlandı',finish=True)
+                self.manual_check=False
                 self.updateinfo.setText(('Sürüm doğrulanamadı. Yeniden denenecek.' if err else ('Güncelleme hazır' if v else 'Yeni sürüm bulunamadı'))+' • '+stamp)
             elif kind in ('book','sample'):
                 if v and v[0]!=self.selection_id:continue
@@ -1408,6 +1591,7 @@ class Terminal(QWidget):
                 self.net.setText('●  PİYASA CANLI' if v else '●  VERİ YOK');self.net.setStyleSheet('color:'+(A if v else R))
                 self.filter();self.updateprice();self.orderdisplay()
                 if self.radarwin:self.radarwin.render()
+                if self.walletwin and self.walletwin.isVisible() and not self.walletwin.loading:self.walletwin.render()
                 if self.mode.currentIndex()==4:self.paintstrategy()
                 self.breadth.data=self.mov;self.breadth.update()
                 for symbol,q in self.tickers.items():
@@ -1545,6 +1729,7 @@ class Terminal(QWidget):
             self.draw_session()
             continuity.save(C.folder,self.started,int(time.time()*1000),self.snapshot)
         self.lab.save()
+        self.upcard.hide()
         if self.tray:self.tray.hide()
         self.alerts.clear();self.stop.set();e.accept()
 
@@ -1593,6 +1778,8 @@ if __name__=='__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--supervise':
         continuity.supervise(int(sys.argv[2]));sys.exit()
     app=QApplication(sys.argv);app.setApplicationName(updater.BRAND);app.setStyle('Fusion');app.setFont(fnt(13));app.setStyleSheet(QSS)
+    if '--wallet' in sys.argv:
+        win=WalletWindow(None);win.show();win.fetch();sys.exit(app.exec())
     if '--report' in sys.argv:
         try:hidden=json.loads((C.folder/'ekran.json').read_text(encoding='utf8')).get('hide',False)
         except Exception:hidden=False
@@ -1600,10 +1787,26 @@ if __name__=='__main__':
     mutex=QLockFile(str(C.folder/('test.lock' if '--test' in sys.argv else 'terminal.lock')))
     handoff=len(sys.argv)==3 and sys.argv[1]=='--handoff' and re.fullmatch('ready-[0-9a-f]{32}',sys.argv[2])
     if handoff:
-        try:
-            preflight()
-            (C.folder/sys.argv[2]).touch(exist_ok=False)
-        except Exception:sys.exit(2)
+        # Versions before 4.3 have no progress UI. Keep the preflight visible.
+        startup=UpdateCard()
+        startup.display(app.primaryScreen(),'v'+updater.CURRENT,'Güncelleme başlatılıyor','Açık emir kaydı denetleniyor. Önceki sürüm henüz kapanmadı.','4 / 5    •    Güvenli geçiş')
+        result=queue.Queue()
+        def validate():
+            try:preflight();result.put('ok')
+            except Exception as exc:result.put('−2015 • Binance erişimi reddedildi' if str(exc)=='Binance hata kodu -2015' else 'Emir kaydı doğrulanamadı')
+        threading.Thread(target=validate,daemon=True).start()
+        while result.empty():
+            app.processEvents();time.sleep(.025)
+        status=result.get()
+        if status!='ok':
+            startup.display(app.primaryScreen(),'v'+updater.CURRENT,status,'Önceki sürüm korundu. Binance bağlantısını ve açık emirleri kontrol edin.','Güncelleme bekliyor',finish=True,error=True)
+            until=time.monotonic()+6
+            while startup.isVisible() and time.monotonic()<until:
+                app.processEvents();time.sleep(.03)
+            sys.exit(2)
+        try:(C.folder/sys.argv[2]).touch(exist_ok=False)
+        except OSError:sys.exit(2)
+        startup.hide()
     if not mutex.tryLock(75000 if handoff else 100):
         if handoff or '--background' in sys.argv:sys.exit(1)
         QMessageBox.information(None,updater.BRAND,'Bir terminal zaten açık. Görev çubuğundan mevcut pencereye geçin.');sys.exit()
@@ -1624,6 +1827,8 @@ if __name__=='__main__':
         if win.tray:app.setQuitOnLastWindowClosed(False)
         if '--background' in sys.argv:win.showMinimized()
         else:win.showMaximized()
+        if handoff:
+            win.upcard.display(win.screen(),'v'+updater.CURRENT,'Güncelleme tamamlandı','Açık emir kaydı doğrulandı. Takip başlatılıyor.' if C.lock.exists() else 'Yeni sürüm çalışıyor. Yeni alım başlatılmadı.','5 / 5    •    Hazır',finish=True)
         if C.lock.exists():QTimer.singleShot(0,win.restore)
     app.exec()
 
