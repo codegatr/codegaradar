@@ -2,6 +2,18 @@
 
 Windows için Binance Spot terminali. Piyasa taraması ve mum grafikleri anahtarsız çalışır. Gerçek emir gönderebilir. Kâr garantisi yoktur. İşlem tutarının tamamı kaybedilebilir.
 
+## Yeni oturumlarda net hedef
+
+İşlem → Alım sınırı → Yeni oturumda net %0,10 hedefle. Bu bilgisayara özel seçim mevcut emirleri değiştirmez. Yeni kurulumlarda kapalıdır. Devam Et ile başlatılan yeni bir oturumda etkinleştirilirse uygulama her uygun adayda Binance Spot hesap komisyonlarını okur. Alıcı ve satıcı ekleri, özel komisyonlar ve vergi oranları dahil edilir. Her bileşende yüksek olan maker veya taker oranı kullanılır. İndirim varsayılmaz. Komisyon doğrulanamazsa yeni alım yapılmaz.
+
+Satış limiti, tüm alış tutarı ve tahmini alış masrafının %100,1’ini tahmini satış masrafından sonra karşılayan ilk geçerli fiyat adımına yukarı yuvarlanır. Satılmayan küçük bakiye gelir sayılmaz. Brüt fiyat hareketi bu nedenle %0,10’dan yüksek olmalıdır. Satış emri alışla beraber bağlı emir olarak iletilir. Hedefin gerçekleşmesi garanti edilmez. Komisyon değişebilir ve kısmi dolum olabilir.
+
+Hedef satış tamamen dolduğunda oturumda alım hakkı varsa yaklaşık 15 saniyelik kontrol döngüsünde yeni tarama başlar. Başka uygun parite bulunmadan emir gönderilmez. Alım sayısı, bütçe, piyasa filtresi, stop ve ara verme kuralları korunur. Açık emirle yeniden başlatma yalnızca takip yapar.
+
+## Çıkış testi
+
+Ayarlar → Strateji laboratuvarı → Çıkış testi. Ortak Radar sinyallerinde brüt %4 hedef ile net %0,10 ve %0,50 hedeflerinin sanal karşılaştırmasıdır. Her portföy 30 USDT ile başlar ve aynı anda tek 7 USDT pozisyon taşır. Her yönde %0,10 komisyon ve %0,05 kayma kullanılır. Hızlı limit hesabında %0,3 satılmayan miktar payı varsayılır. Sanal değerleme pozisyonun tamamını çıkış fiyatında değerlendirir. Canlı miktar ve fiyat adımları, gerçek komisyonlar, oturum başına alım sayısı ve emir kuyruğu modellenmez. İki stop sonrası 24 saatlik pencere izlenir. Yüksek kazanma oranı net kârı garanti etmez.
+
 ## Kâr filtreleri
 
 Ayarlar → Strateji laboratuvarı → Kâr filtreleri. 4.6.0 ile başlayan bu ileriye dönük sanal test, pencere kapalıyken de bot çalıştığı sürece sürer. Eski kayıtlara sonuç eklemez. Binance herkese açık fiyatlarını kullanır. Kayıtlar yerel filtre-v1.json dosyasındadır. Yeni emir göndermez ve canlı stratejiyi seçmez.
@@ -36,7 +48,7 @@ Kararlı sürüm bulunduğunda ilerleme kartı açılır. Boyut biliniyorsa indi
 
 ## Yeni alım filtresi
 
-4.6.0 sürümünde canlı alım oturumunda ek ön koşul uygulanır. O anki strateji taramasında en az 30 farklı USDT paritesi ve aynı döneme ait kapanmış mumlar gerekir. Son kapanışı bir saat önceki kapanıştan yüksek olanların oranı en az %60 olmalıdır. Sabit fiyat yükseliş sayılmaz. Yetersiz, geçersiz ya da eski veri yeni girişi engeller. Bu kontrol taramada ve emir hazırlığında tekrarlanır. Var olan satış emirleri, risk sınırları ve manuel başlatma korunur. Ekran taraması ile oturumun emir öncesi kontrolü farklı anlarda çalışır. Altcoin radarı ve kısa sanal kıyaslamalar bu giriş filtresinden bağımsızdır. 7 ve 30 günlük testler kendi geçmiş parite kümelerine %60 koşulunu uygular.
+4.7.0 sürümünde canlı alım oturumunda ek ön koşul uygulanır. O anki strateji taramasında en az 30 farklı USDT paritesi ve aynı döneme ait kapanmış mumlar gerekir. Son kapanışı bir saat önceki kapanıştan yüksek olanların oranı en az %60 olmalıdır. Sabit fiyat yükseliş sayılmaz. Yetersiz, geçersiz ya da eski veri yeni girişi engeller. Bu kontrol taramada ve emir hazırlığında tekrarlanır. Var olan satış emirleri, risk sınırları ve manuel başlatma korunur. Ekran taraması ile oturumun emir öncesi kontrolü farklı anlarda çalışır. Altcoin radarı ve kısa sanal kıyaslamalar bu giriş filtresinden bağımsızdır. 7 ve 30 günlük testler kendi geçmiş parite kümelerine %60 koşulunu uygular.
 
 ## Altcoin radarı
 
@@ -70,7 +82,7 @@ Ayarlar bölümünde **Alım ve satış bildirimleri** varsayılan olarak açık
 
 ## Kullanım
 
-[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.6.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
+[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.7.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
 
 - **Emirler → Tüm açık emirler** tüm Spot paritelerindeki emirleri gösterir. Açık emirler her sekmede 15 saniyede bir sorgulanır. Sayaca tıklayarak listeyi açabilirsiniz. Parite geçmişi açıkken 30 saniyede bir yenilenir. Başlıktaki emir sayısının yanında sorgu saati vardır.
 - **Seçili parite geçmişi** grafikteki paritenin son 50 emrini listeler. Dolan, kalan, yüzde, durum ve tetik fiyatını kontrol edin. İptal edilmiş emrin dolmayan kısmı açık emir değildir. Aynı gruptaki bağlı satışlar tek pozisyona ait olabilir.
@@ -95,7 +107,7 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.6.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.7.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
  
 ## Hızlı hareketler
 

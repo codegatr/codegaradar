@@ -191,7 +191,39 @@ def balance_report(keys,amount):
     except Exception:lines.append('Earn bakiyesi doğrulanamadı.')
     return '\n'.join(lines)
 
-def make_order(row,amount='7.49'):
+def commission_ceiling(data,symbol):
+    # Ignore fee discounts. Include side charges and tax.
+    try:
+        if data['symbol']!=symbol:raise ValueError()
+        rates=[]
+        for side in ('buyer','seller'):
+            total=D(0)
+            for name in ('standardCommission','specialCommission','taxCommission'):
+                block=data[name]
+                maker,taker,extra=(D(str(block[k])) for k in ('maker','taker',side))
+                if not all(v.is_finite() and 0<=v<1 for v in (maker,taker,extra)):raise ValueError()
+                total+=max(maker,taker)+extra
+            if total>=1:raise ValueError()
+            rates.append(total)
+        return tuple(rates)
+    except (KeyError,TypeError,ArithmeticError,ValueError):
+        raise ValueError('API • Komisyon doğrulanamadı. Yeni alım yapılmadı.') from None
+
+
+def net_limit(buy,qty,sell,tick,rates):
+    # Cover the full purchase even when rounding leaves a small balance unsold.
+    from decimal import ROUND_CEILING
+    entry,exit_fee=rates
+    if not (buy>0 and qty>0 and tick>0 and 0<=entry<1 and 0<=exit_fee<1 and 0<sell<=qty*(1-entry)):
+        raise ValueError('API • Komisyon sonrası satış miktarı doğrulanamadı.')
+    minimum=buy*qty*(1+entry)*D('1.001')
+    unit=sell*(1-exit_fee)
+    target=(minimum/(unit*tick)).to_integral_value(rounding=ROUND_CEILING)*tick
+    if target*unit<minimum:target+=tick
+    return target
+
+
+def make_order(row,amount='7.49',*,rates=None):
     s,p,_,_,spread,label,*_=row
     if label!='İzle' or spread>0.15:return
     info=get('exchangeInfo',symbol=s)['symbols'][0]
@@ -204,7 +236,7 @@ def make_order(row,amount='7.49'):
     if not 0<bid<=buy<=bid*D('1.0015') or abs(float(buy)/p-1)>.003 or abs(float(buy)/float(row[-1][-1][4])-1)>.01:return
     qty=D(amount)//(buy*step)*step
     sell=qty*D('.997')//step*step
-    take=buy*D('1.04')//tick*tick
+    take=buy*D('1.04')//tick*tick if rates is None else net_limit(buy,qty,sell,tick,rates)
     stop=buy*D('.98')//tick*tick
     if qty<=0 or qty*buy>D(amount) or sell<qty*D('.99') or not take>buy>stop>buy*D('.977') or D(book['askQty'])<qty:return
     if sell<D(filters['LOT_SIZE']['minQty']) or sell*stop<D(filters.get('NOTIONAL',filters.get('MIN_NOTIONAL',{})).get('minNotional','0')):return
@@ -240,15 +272,20 @@ def market_gate(rows,now=None):
     ok=5*rising>=3*n
     return ok,f'1 sa yükselen {rising}/{n} (%{100*rising/n:.1f}) • '+('Eşik geçti' if ok else 'Alım bekliyor')
 
-def execute(keys,row,event,amount='7.49',*,universe=()):
+def execute(keys,row,event,amount='7.49',*,universe=(),quick=False):
     with transition:
         if event.is_set():return
-        return submit(keys,row,event,amount,universe=universe)
+        return submit(keys,row,event,amount,universe=universe,quick=quick)
 
-def submit(keys,row,event,amount,*,universe=()):
+def submit(keys,row,event,amount,*,universe=(),quick=False):
     if not any(r is row for r in universe) or not market_gate(universe)[0]:return
     if not D('6')<=D(amount)<=D('7.49'):raise ValueError('Bütçe aralık dışı')
-    order=make_order(row,amount)
+    rates=None
+    if quick:
+        if row[5]!='İzle' or row[4]>.15:return
+        try:rates=commission_ceiling(signed(keys,'account/commission',symbol=row[0]),row[0])
+        except Exception:raise ValueError('API • Komisyon doğrulanamadı. Yeni alım yapılmadı.') from None
+    order=make_order(row,amount,rates=rates)
     if not order:return
     s=order['symbol']
     if signed(keys,'openOrders',symbol=s):return
@@ -283,7 +320,7 @@ def status(keys,active,notify=None):
         if all(x['status'] in ('NEW','PARTIALLY_FILLED') for x in sells):return 'Açık'
     raise ValueError('Çıkış emirlerini hemen kontrol edin')
 
-def trade(keys,event,out,max_orders=2,amount='7.49'):
+def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False):
     try:
         if max_orders not in (1,2) or lock.exists():raise ValueError('Önceki emri kontrol edin')
         require_entry()
@@ -298,10 +335,11 @@ def trade(keys,event,out,max_orders=2,amount='7.49'):
             if not passed:
                 if event.wait(60):return
                 continue
+            rotate=False
             for row in ranked_signals(rows):
                 if event.is_set():return
                 if row[0]==last or row[5]!='İzle':continue
-                active=execute(keys,row,event,amount,universe=rows)
+                active=execute(keys,row,event,amount,universe=rows,quick=quick)
                 if not active:continue
                 count+=1
                 last=active[0]
@@ -311,13 +349,17 @@ def trade(keys,event,out,max_orders=2,amount='7.49'):
                     state=status(keys,active,out.put)
                     if state!='Açık':break
                     out.put(('trade',last+' • İki satış emri açık • Yeni alım beklemede'))
-                    time.sleep(42)
+                    time.sleep(12 if quick else 42)
                 with transition:
                     log(last+' '+state)
                     lock.unlink()
                 out.put(('trade',last+' • '+state))
                 if state!='Hedef' or count>=max_orders:return
+                rotate=quick
                 break
+            if rotate:
+                out.put(('trade','Hedef doldu • Diğer pariteler yeniden taranıyor'))
+                continue
             if event.wait(60):return
     except Exception as e:
         msg=str(e) if type(e)==ValueError and str(e).startswith(('API •','Binance hata','Spot işlem','Önceki','Çıkış','Bağlantı')) else 'Bağlantı veya emir hatası'

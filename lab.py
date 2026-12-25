@@ -70,9 +70,11 @@ class Lab:
         self.events.insert(0,[ts,self.names[i],action,s['symbol'],price,s['rsi'],s['volume'],net])
         del self.events[250:]
 
+    def allowed(self,i,s):return accepts(i,s)
+
     def enter(self,i,a,s,ask,ts):
         if a['pos'] or s['bar']<=a['last_bar'] or START+a['net']<STAKE*(1+FEE):return False
-        if not accepts(i,s) or abs(ask/s['close']-1)>.01 or abs(ask/s['ref']-1)>.003:return False
+        if not self.allowed(i,s) or abs(ask/s['close']-1)>.01 or abs(ask/s['ref']-1)>.003:return False
         paid=ask*(1+SLIP)
         units=STAKE/paid
         a['pos']=dict(s,entry=paid,units=units,ts=ts)
@@ -82,9 +84,12 @@ class Lab:
         self.event(i,ts,'Alım',s,paid)
         return True
 
+    def target(self,i,entry):
+        return entry*1.04
+
     def mark(self,i,a,ts,bid,low,high,opening=None):
         p=a['pos']
-        target,stop=p['entry']*1.04,p['entry']*.98
+        target,stop=self.target(i,p['entry']),p['entry']*.98
         if ts<p.get('observed',p['ts']):return
         p['observed']=ts
         # Only earlier observations may raise today's stop.
@@ -176,7 +181,7 @@ def replay(rows,analyse):
                 lab.mark(i,a,bar[6],close,lo,hi,opening=op)
     return lab
 
-def split_test(data,analyse,progress,days=7):
+def split_test(data,analyse,progress,days=7,*,exits=False):
     cut={7:4,30:20}[days]
     if not data or any(len(b)!=120+96*days for b in data.values()):raise ValueError('Missing candles')
     frames=[]
@@ -197,6 +202,7 @@ def split_test(data,analyse,progress,days=7):
                 picks.append(dict(symbol=symbol,close=price,bar=prev[6],rsi=rsi,volume=vol,ref=price))
         picks.sort(key=lambda s:(-s['volume'],s['symbol']))
         frames.append((j,rising,picks))
+    if exits:return _play(data,frames,cut,exits=True)
     result=_play(data,frames,cut)
     checks=frames[cut*96:]
     result['without']={}
@@ -208,9 +214,9 @@ def split_test(data,analyse,progress,days=7):
     return result
 
 
-def _play(data,frames,cut,omit=None):
+def _play(data,frames,cut,omit=None,*,exits=False):
     count=len(data)-int(omit is not None)
-    train,test=Lab(),Lab()
+    train,test=(Quick(),Quick()) if exits else (Lab(),Lab())
     daily=[]
     bars=next(iter(data.values()))
     for model in (train,test):
@@ -346,3 +352,37 @@ class Matched(Lab):
                        mark=None if missing else a['mark'] if pos else 0.,
                        delta=r['net']-a['net'],skipped=a['closed']-r['closed'],
                        stress=stressed(dict(r,mark=0.,pos=None)))
+
+
+class Quick(Lab):
+    # All variants use the same Radar signal. Each may rotate independently.
+    names=('Hedef %4','Net %0,10','Net %0,50')
+    floors=(None,.001,.005)
+
+    def target(self,i,entry):
+        floor=self.floors[i]
+        if floor is None:return super().target(i,entry)
+        return entry*(1+FEE)*(1+floor)/((1-FEE)*(1-SLIP)*.997)
+
+    def observe(self,rows,now,gate):
+        self.pending=[]
+        if gate[0]:self.scan(rows,now)
+
+    def enter(self,i,a,s,ask,ts):
+        if ts<a.get('pause',0) or ts<=a.get('exit_ts',0):return False
+        if s['symbol']==a.get('previous') and s['bar']<=a.get('exit_ts',0):return False
+        return super().enter(i,a,s,ask,ts)
+
+    def allowed(self,i,s):return True
+
+    def mark(self,i,a,ts,bid,low,high,opening=None):
+        pos=a['pos']
+        super().mark(i,a,ts,bid,low,high,opening)
+        if a['pos']:return
+        a['exit_ts']=ts
+        a['previous']=pos['symbol']
+        a['duration']=a.get('duration',0)+(ts-pos['ts'])
+        if self.events[0][2]=='Stop':
+            stops=[v for v in a.get('stops',[]) if v>ts-86400000]+[ts]
+            a['stops']=stops
+            if len(stops)>=2:a['pause']=stops[-2]+86400000

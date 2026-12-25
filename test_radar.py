@@ -147,6 +147,69 @@ class StopMonitorTests(unittest.TestCase):
         self.assertTrue(self.prices(100)[1])
 
 
+class QuickTests(unittest.TestCase):
+    def rates(self):
+        zero=dict(maker='0',taker='0',buyer='0',seller='0')
+        return dict(symbol='ABCUSDT',standardCommission=dict(zero,maker='.0009',taker='.001'),
+                    specialCommission=dict(zero,seller='.0001'),taxCommission=dict(zero,buyer='.0002'))
+
+    def test_side_charges_no_discount(self):
+        import core as c
+        self.assertEqual(c.commission_ceiling(self.rates(),'ABCUSDT'),(c.D('.0012'),c.D('.0011')))
+        for invalid in [{},dict(self.rates(),symbol='OTHER'),dict(self.rates(),taxCommission={})]:
+            with self.assertRaises(ValueError):c.commission_ceiling(invalid,'ABCUSDT')
+
+    def test_roundup_and_full_entry(self):
+        import core as c
+        D=c.D
+        rates=(D('.001'),D('.001'))
+        for tick in map(D,('.00001','.0000001','.0001')):
+            buy,qty,sell=D('.04241'),D('165'),D('164.5')
+            target=c.net_limit(buy,qty,sell,tick,rates)
+            minimum=buy*qty*D('1.001')**2
+            self.assertGreaterEqual(target*sell*D('.999'),minimum)
+            self.assertLess((target-tick)*sell*D('.999'),minimum)
+            self.assertEqual(target%tick,0)
+        with self.assertRaises(ValueError):c.net_limit(buy,qty,qty,tick,rates)
+
+    def test_missing_fee_cannot_submit(self):
+        import core as c,threading
+        row=('ABCUSDT',1,0,1,.01,'İzle')
+        with patch.object(c,'market_gate',return_value=(True,'')),patch.object(c,'signed',return_value={}) as api,patch.object(c,'make_order') as make:
+            with self.assertRaises(ValueError):c.submit(None,row,threading.Event(),'7',universe=[row],quick=True)
+            api.assert_called_once_with(None,'account/commission',symbol='ABCUSDT')
+            make.assert_not_called()
+
+    def test_two_different_entries_only_after_target(self):
+        import core as c,queue,threading
+        from unittest.mock import Mock
+        rows=[(s,1,0,1,.01,'İzle') for s in ('ABCUSDT','XYZUSDT')]
+        for state,n in [('Hedef',2),('Stop',1)]:
+            stop=Mock(spec=threading.Event);stop.is_set.return_value=False;stop.wait.return_value=True
+            with TemporaryDirectory() as tmp,patch.object(c,'lock',Path(tmp)/'x'),patch.object(c,'log'),patch.object(c,'require_entry'),patch.object(c,'check',return_value=10),patch.object(c,'market_gate',return_value=(True,'')),patch.object(c,'scan',return_value=(30,rows)) as scan,patch.object(c,'ranked_signals',return_value=rows),patch.object(c,'execute') as run,patch.object(c,'status',return_value=state),patch.object(c.time,'sleep'),patch.object(c,'signed') as api:
+                def enter(keys,row,*args,**kwargs):
+                    c.lock.touch()
+                    return row[0],[1,2,3]
+                run.side_effect=enter
+                c.trade(None,stop,queue.Queue(),2,'7',quick=True)
+                self.assertEqual([x.args[1][0] for x in run.call_args_list],[x[0] for x in rows[:n]])
+                self.assertEqual(scan.call_count,n)
+                stop.wait.assert_not_called()
+                api.assert_not_called()
+
+    def test_exit_variants(self):
+        import lab
+        book=lab.Quick()
+        row=('ABCUSDT',100,0,1,.01,'İzle',1,69,1.7,0,0,0,[[0,0,0,0,100,0,1000]])
+        book.observe([row],1500,(True,''))
+        book.pulse({'ABCUSDT':(2000,99.99,100)},2000)
+        self.assertTrue(all(a['pos'] for a in book.accounts))
+        book.pulse({'ABCUSDT':(3000,100.8,100.81)},3000)
+        self.assertEqual([a['closed'] for a in book.accounts],[0,1,0])
+        self.assertGreater(book.accounts[1]['net'],.007)
+        self.assertEqual(book.events[0][1],book.names[1])
+
+
 class MatchedTests(unittest.TestCase):
     def setUp(self):
         import lab

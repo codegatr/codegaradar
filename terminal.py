@@ -795,7 +795,7 @@ class Comparison(QWidget):
         self.resize(1150,766);self.setMinimumSize(1010,640)
         root=box(self,gap=12,m=18)
         self.weekwindows={}
-        self.mode=combo(['Canlı deneme','Geçmiş mumlar','Kâr filtreleri'],'Kâr filtreleri')
+        self.mode=combo(['Canlı deneme','Geçmiş mumlar','Kâr filtreleri','Çıkış testi'],'Çıkış testi')
         self.mode.setMinimumWidth(165)
         row(root,Mark(),label('Strateji laboratuvarı',22,T,True),None,label('SANAL   /   EMİR GÖNDERMEZ',12,A,True),btn('7 günlük test',self.showweek),btn('30 günlük test',lambda:self.showweek(30)),self.mode)
         self.range=label('',13,SUB)
@@ -807,9 +807,9 @@ class Comparison(QWidget):
         root.addWidget(self.stats)
         notes=card(root,pad=11)
         self.guide=notes.parentWidget()
-        notes.addWidget(label('Radar sinyali   /   Güçlü hacim ≥ 2,5×   /   Dengeli RSI 52–62     •     Her stratejide aynı anda tek pozisyon',13,T,True))
-        notes.addWidget(label('30 USDT başlangıç   •   7 USDT / işlem   •   Hedef +%4   •   Stop −%2   •   Her yönde varsayılan komisyon %0,10 ve kayma %0,05',12,SUB))
-        notes.addWidget(label('Radar girişleriyle iki ek test   •   +%2 sonrası zirvenin %1 altında iz süren stop   •   60 dakika sonunda çıkış',12,B,True))
+        self.line1=label('',13,T,True);notes.addWidget(self.line1)
+        self.line2=label('',12,SUB);notes.addWidget(self.line2)
+        self.line3=label('',12,B,True);notes.addWidget(self.line3)
         self.note=label('',12,G);self.note.setWordWrap(True);notes.addWidget(self.note)
         trial=card(root,pad=11)
         self.trialguide=trial.parentWidget()
@@ -845,8 +845,12 @@ class Comparison(QWidget):
         self.stats.columns(self.normal_headers);self.log.columns(self.normal_log)
         self.stats.horizontalHeader().setSectionResizeMode(0,QHeaderView.Stretch)
         self.foot.setText('Net K/Z kapanan işlemlerdir. Düşüş, ölçülen toplam değerin zirvesinden en büyük gerilemedir. Ücret ve kayma sonuca dahildir.')
+        fast=self.mode.currentIndex()==3
+        self.line1.setText('Aynı Radar sinyalleri   •   Brüt %4 ve iki masraf sonrası hedef   •   Her hesap tek pozisyon izler' if fast else 'Radar sinyali   /   Güçlü hacim ≥ 2,5×   /   Dengeli RSI 52–62     •     Her stratejide aynı anda tek pozisyon')
+        self.line2.setText('30 USDT başlangıç   •   7 USDT / işlem   •   Stop −%2   •   Her yönde varsayılan komisyon %0,10 ve kayma %0,05')
+        self.line3.setText('Hızlı hedeflerde %0,3 miktar payı varsayılır. Canlı fiyat adımları, emir sırası ve oturum bütçesi modellenmez.' if fast else 'Hedef +%4   •   +%2 sonrası zirvenin %1 altında iz süren stop   •   60 dakika sonunda çıkış')
         hist=self.mode.currentIndex()==1
-        book=self.owner.replay if hist else self.owner.lab
+        book=self.owner.quicklab if fast else self.owner.replay if hist else self.owner.lab
         info='Veri bekleniyor…'
         if book and book.started:
             info=pnl.stamp(book.started)+'    →    '+pnl.stamp(book.last)+'    •    '+(str(book.count)+' parite' if hist else str(self.owner.labcount)+' çift son taramada')
@@ -859,7 +863,7 @@ class Comparison(QWidget):
         lines=[]
         if book and book.started:
             stale=not hist and time.time()*1000-book.last>90000
-            for name,a in zip(lab.NAMES,book.accounts):
+            for name,a in zip(book.names,book.accounts):
                 n=a['closed'];p=a['pos']
                 unknown=p and (a['missing'] or stale)
                 lines.append([name,p['symbol'] if p else '—',str(n),f"%{100*a['wins']/n:.1f}" if n else '—',
@@ -1117,6 +1121,7 @@ class Terminal(QWidget):
         self.old=C.legacy();self.trading=False;self.recovering=False;self.stop=threading.Event();self.workid=0;self.selected='BTCUSDT'
         self.order={};self.selwatch=set(self.cfg.get('stars',[]));self.testmode='--test' in sys.argv
         self.lab=lab.Lab(None if self.testmode else C.folder/'sanal-v4.json')
+        self.quicklab=lab.Quick(None if self.testmode else C.folder/'cikis-v1.json')
         self.matched=lab.Matched(None if self.testmode else C.folder/'filtre-v1.json')
         self.labwin=None;self.replay=None;self.labcount=0
         self.lastsignal=set();self.orderread()
@@ -1262,6 +1267,10 @@ class Terminal(QWidget):
         self.orders=combo(['1','2'],self.cfg.get('orders','2'))
         row(limits,label('Alım başına USDT',12,SUB),None,self.amount)
         row(limits,label('En çok alım',12,SUB),None,self.orders)
+        self.netexit=QCheckBox('Yeni oturumda net %0,10 hedefle')
+        self.netexit.setChecked(not self.testmode and (C.folder/'net-010.enabled').is_file())
+        limits.addWidget(self.netexit)
+        self.netexit.toggled.connect(self.net_changed)
         self.amount.currentTextChanged.connect(self.budget);self.orders.currentTextChanged.connect(self.budget)
         self.maxtext=label('',12,G,True);l.addWidget(self.maxtext)
         self.disclose=label('Hedef +%4  •  Stop −%2\nİlk stopta oturum biter. Zarar stopu aşabilir.',12,SUB);self.disclose.setWordWrap(True);l.addWidget(self.disclose)
@@ -1460,7 +1469,21 @@ class Terminal(QWidget):
         self.budgetpanel.setVisible(self.budgetpanel.isHidden());self.budgetlabel();self.layout_mode()
     def budgetlabel(self):
         self.budgetbtn.setText('Alım sınırı   •   '+self.orders.currentText()+' × '+self.amount.currentText()+' USDT   '+('▾' if self.budgetpanel.isHidden() else '▴'))
+    def net_changed(self,checked):
+        if not self.testmode:
+            try:
+                flag=C.folder/'net-010.enabled'
+                if checked:flag.write_text('0.001','ascii')
+                else:flag.unlink(missing_ok=True)
+            except OSError:
+                self.netexit.blockSignals(True)
+                self.netexit.setChecked(flag.is_file())
+                self.netexit.blockSignals(False)
+                QMessageBox.warning(self,'Çıkış hedefi','Ayar kaydedilemedi.')
+        self.budget()
     def budget(self,*_):
+        goal='Net %0,10 hedefi • Komisyon ve kalan miktar dahil. Küçük kârlar stop zararını karşılamayabilir.' if self.netexit.isChecked() else 'Brüt hedef +%4'
+        self.disclose.setText('Yeni oturum   •   '+goal+'\nStop −%2 • İlk stopta oturum biter. Fiyat ve kâr garanti edilmez.')
         self.budgetlabel()
         self.details.amount=self.amount.currentText()
         self.lastfailure=None
@@ -1666,6 +1689,7 @@ class Terminal(QWidget):
         self.accept.setEnabled(not blocked and self.stack.currentIndex()==0 and C.vault.exists())
         self.halt.setEnabled(self.trading and not self.stop.is_set());self.halt.setText('Takibi durdur' if self.recovering else 'Yeni alımları durdur')
         self.amount.setEnabled(not self.trading);self.orders.setEnabled(not self.trading)
+        self.netexit.setEnabled(not self.trading)
         self.accept.setVisible(not self.trading and self.stack.currentIndex()==0 and C.vault.exists() and not pause)
         self.halt.setVisible(self.trading)
         self.accept.setText('Devam Et  •  Emir kontrolü' if C.lock.exists() else 'Devam Et  •  Gerçek işlem')
@@ -1711,7 +1735,7 @@ class Terminal(QWidget):
         if not C.lock.exists() and C.entry_pause():self.guard();return
         if C.legacy():self.old=True;self.guard();return
         self.lastfailure=None;self.trading=True;self.recovering=track_only or C.lock.exists();self.stop.clear();self.guard();self.testbtn.setEnabled(False);self.stack.widget(2).setEnabled(False)
-        n=int(self.orders.currentText());amount=self.amount.currentText();existing=self.recovering
+        n=int(self.orders.currentText());amount=self.amount.currentText();existing=self.recovering;quick=self.netexit.isChecked()
         self.notice.setText('Emir kaydı sorgulanıyor…' if existing else 'Oturum doğrulanıyor…')
         def run():
             try:
@@ -1719,7 +1743,7 @@ class Terminal(QWidget):
                 if existing:
                     resume(keys,self.bus,self.stop)
                 elif not C.lock.exists():
-                    C.trade(keys,self.stop,TradeBus(self.bus),n,amount)
+                    C.trade(keys,self.stop,TradeBus(self.bus),n,amount,quick=quick)
                 else:raise ValueError('Emir kontrolü gerekli')
             except Exception as e:
                 self.bus.put(('tradeerror',friendly(e),0))
@@ -1853,6 +1877,8 @@ class Terminal(QWidget):
                 if v:
                     try:self.lab.pulse(self.feed.lab_quotes,int(time.time()*1000))
                     except Exception:self.lab.error='Sanal fiyatlar işlenemedi.'
+                    try:self.quicklab.pulse(self.feed.lab_quotes,int(time.time()*1000))
+                    except Exception:self.quicklab.error='Çıkış testi fiyatı işlenemedi.'
                     try:self.matched.pulse(self.feed.lab_quotes,int(time.time()*1000))
                     except Exception:self.matched.error='Filtre fiyatı işlenemedi.'
                 self.mov=v or [];self.tick={x[0]:x for x in self.mov};self.orbit.data=self.mov;self.orbit.update()
@@ -1877,6 +1903,10 @@ class Terminal(QWidget):
                     self.lab.scan(C.ranked_signals(self.strategy),int(time.time()*1000))
                     if v:self.launch('replay',lambda rows=self.strategy:lab.replay(rows,C.analyse))
                 except Exception:self.lab.error='Sanal tarama işlenemedi.'
+                try:self.quicklab.observe(C.ranked_signals(self.strategy),int(time.time()*1000),C.market_gate(self.strategy))
+                except Exception:
+                    self.quicklab.pending=[]
+                    self.quicklab.error='Çıkış testi sinyali işlenemedi.'
                 try:self.matched.observe(C.ranked_signals(self.strategy),int(time.time()*1000),C.market_gate(self.strategy))
                 except Exception:
                     self.matched.pending=[]
@@ -2011,6 +2041,7 @@ class Terminal(QWidget):
             continuity.save(C.folder,self.started,int(time.time()*1000),self.snapshot)
         self.lab.save()
         self.matched.save()
+        self.quicklab.save()
         self.upcard.hide()
         if self.tray:self.tray.hide()
         self.alerts.clear();self.stop.set();e.accept()
