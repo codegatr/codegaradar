@@ -304,7 +304,24 @@ def submit(keys,row,event,amount,*,universe=(),quick=False):
     log(s+' '+str(ids))
     return s,ids
 
-def status(keys,active,notify=None):
+def confirmed_target(symbol,ids,orders):
+    # A filled target must belong to this exact bracket, with its sibling retired.
+    if len(orders)!=3 or len(set(ids))!=3 or {x.get('orderId') for x in orders}!=set(ids):return False
+    if any(x.get('symbol')!=symbol for x in orders):return False
+    group=orders[0].get('orderListId')
+    if type(group)!=int or group<0 or any(x.get('orderListId')!=group for x in orders):return False
+    expected={('BUY','LIMIT'):'FILLED',('SELL','LIMIT_MAKER'):'FILLED'}
+    for x in orders:
+        pair=x.get('side'),x.get('type')
+        if pair==('SELL','STOP_LOSS'):
+            if x.get('status') not in ('CANCELED','EXPIRED') or D(x['executedQty'])!=0:return False
+        elif pair in expected:
+            if x.get('status')!=expected.pop(pair) or not D(x['executedQty'])==D(x['origQty'])>0:return False
+        else:return False
+    return not expected
+
+
+def status(keys,active,notify=None,*,strict=False):
     s,ids=active
     orders=[signed(keys,'order',symbol=s,orderId=i) for i in ids]
     buy=next(x for x in orders if x['side']=='BUY')
@@ -313,14 +330,24 @@ def status(keys,active,notify=None):
         for order in [buy,*sells]:
             if order['status']=='FILLED' and order.get('symbol')==s and order.get('orderId') in ids:
                 notify(('fill',order))
-    if buy['status']=='EXPIRED'  and D(buy['executedQty'])==0:return 'Boş'
+    if buy['status']=='EXPIRED' and D(buy['executedQty'])==0:
+        if strict and not (len(set(ids))==3 and len(sells)==2
+                and {x.get('orderId') for x in orders}==set(ids)
+                and all(x.get('symbol')==s and D(x['executedQty'])==0 for x in orders)
+                and all(x['status'] in ('EXPIRED','CANCELED') for x in sells)):
+            raise ValueError('Çıkış durumu doğrulanamadı. Yeni alım durdu.')
+        return 'Boş'
     if buy['status']=='FILLED' and len(sells)==2:
         for x in sells:
-            if x['status']=='FILLED':return 'Hedef' if x['type']=='LIMIT_MAKER' else 'Stop'
+            if x['status']=='FILLED':
+                if x['type']!='LIMIT_MAKER':return 'Stop'
+                if strict and not confirmed_target(s,ids,orders):
+                    raise ValueError('Çıkış grubu doğrulanamadı. Yeni alım durdu.')
+                return 'Hedef'
         if all(x['status'] in ('NEW','PARTIALLY_FILLED') for x in sells):return 'Açık'
     raise ValueError('Çıkış emirlerini hemen kontrol edin')
 
-def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False):
+def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False,continuous=False):
     try:
         if max_orders not in (1,2) or lock.exists():raise ValueError('Önceki emri kontrol edin')
         require_entry()
@@ -328,7 +355,10 @@ def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False):
         out.put(('trade',f'ETKİN   •   {free:.2f} USDT serbest   •   Sinyal bekleniyor'))
         count=0
         last=None
-        while count<max_orders and not event.is_set():
+        while (continuous or count<max_orders) and not event.is_set():
+            if continuous and count:
+                if lock.exists():raise ValueError('Önceki emir kaydı var. Yeni alım durdu.')
+                require_entry()
             _,rows=scan()
             passed,reason=market_gate(rows)
             out.put(('trade','Piyasa filtresi • '+reason))
@@ -346,7 +376,7 @@ def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False):
                 out.put(('trade',last+' gönderildi • Çıkışlar doğrulanıyor'))
                 while True:
                     time.sleep(3)
-                    state=status(keys,active,out.put)
+                    state=status(keys,active,out.put,strict=continuous)
                     if state!='Açık':break
                     out.put(('trade',last+' • İki satış emri açık • Yeni alım beklemede'))
                     time.sleep(12 if quick else 42)
@@ -354,11 +384,15 @@ def trade(keys,event,out,max_orders=2,amount='7.49',*,quick=False):
                     log(last+' '+state)
                     lock.unlink()
                 out.put(('trade',last+' • '+state))
-                if state!='Hedef' or count>=max_orders:return
-                rotate=quick
+                if state=='Boş' and continuous:
+                    count-=1
+                    out.put(('trade','Alım dolmadı • 60 saniye sonra yeniden taranacak'))
+                    break
+                if state!='Hedef' or (not continuous and count>=max_orders):return
+                rotate=continuous or quick
                 break
             if rotate:
-                out.put(('trade','Hedef doldu • Diğer pariteler yeniden taranıyor'))
+                out.put(('trade',f'{count}. hedef doldu • Diğer pariteler yeniden taranıyor'))
                 continue
             if event.wait(60):return
     except Exception as e:

@@ -1332,6 +1332,10 @@ class Terminal(QWidget):
         self.orders=combo(['1','2'],self.cfg.get('orders','2'))
         row(limits,label('Alım başına USDT',12,SUB),None,self.amount)
         row(limits,label('En çok alım',12,SUB),None,self.orders)
+        self.loopmode=QCheckBox('Her hedeften sonra otomatik devam et')
+        self.loopmode.setToolTip('Tek açık işlem. Alım sayısı ve toplam işlem hacmi sınırsız. İlk stopta biter.')
+        limits.addWidget(self.loopmode)
+        self.loopmode.toggled.connect(self.loop_changed)
         self.netexit=QCheckBox('Yeni oturumda net %0,10 hedefle')
         self.netexit.setChecked(not self.testmode and (C.folder/'net-010.enabled').is_file())
         limits.addWidget(self.netexit)
@@ -1440,7 +1444,7 @@ class Terminal(QWidget):
         self.simple.setText('Ayrıntılı görünüm' if lite else 'Sade görünüm')
         for q in self.tickers.values():q.setVisible(not lite)
         self.orbit.setVisible(not lite);self.details.setVisible(not lite)
-        self.maxtext.setVisible(not lite or not self.budgetpanel.isHidden())
+        self.maxtext.setVisible(self.loopmode.isChecked() or not lite or not self.budgetpanel.isHidden())
     def toggle_simple(self):
         self.cfg['simple']=not self.cfg.get('simple',False)
         self.layout_mode();self.preferences()
@@ -1532,7 +1536,15 @@ class Terminal(QWidget):
         else:self.foot.setText(n+' bulunamadı.')
     def togglebudget(self):
         self.budgetpanel.setVisible(self.budgetpanel.isHidden());self.budgetlabel();self.layout_mode()
+    def loop_changed(self,checked):
+        self.orders.setEnabled(not checked and not self.trading)
+        self.budget()
+        self.layout_mode()
+        self.guard()
     def budgetlabel(self):
+        if self.loopmode.isChecked():
+            self.budgetbtn.setText('Sürekli   •   '+self.amount.currentText()+' USDT / alım   '+('▾' if self.budgetpanel.isHidden() else '▴'))
+            return
         self.budgetbtn.setText('Alım sınırı   •   '+self.orders.currentText()+' × '+self.amount.currentText()+' USDT   '+('▾' if self.budgetpanel.isHidden() else '▴'))
     def net_changed(self,checked):
         if not self.testmode:
@@ -1552,7 +1564,10 @@ class Terminal(QWidget):
         self.budgetlabel()
         self.details.amount=self.amount.currentText()
         self.lastfailure=None
-        self.maxtext.setText('Oturum toplamı ≤ %.2f USDT + ücret'%(float(self.amount.currentText())*int(self.orders.currentText())))
+        if self.loopmode.isChecked():
+            self.maxtext.setText('Alım adedi ve toplam hacim sınırsız • Tek pozisyon')
+            self.disclose.setText(goal+'\nHer hedefte yeni parite aranır. Ücretler birikir. İlk stopta oturum biter.')
+        else:self.maxtext.setText('Oturum toplamı ≤ %.2f USDT + ücret'%(float(self.amount.currentText())*int(self.orders.currentText())))
         self.preferences()
     def preferences(self,*_):
         if not hasattr(self,'switches'):return
@@ -1753,11 +1768,12 @@ class Terminal(QWidget):
         blocked=bool(pause) or self.old or self.trading or self.testmode or self.child is not None
         self.accept.setEnabled(not blocked and self.stack.currentIndex()==0 and C.vault.exists())
         self.halt.setEnabled(self.trading and not self.stop.is_set());self.halt.setText('Takibi durdur' if self.recovering else 'Yeni alımları durdur')
-        self.amount.setEnabled(not self.trading);self.orders.setEnabled(not self.trading)
+        self.amount.setEnabled(not self.trading);self.orders.setEnabled(not self.trading and not self.loopmode.isChecked())
+        self.loopmode.setEnabled(not self.trading and not C.lock.exists())
         self.netexit.setEnabled(not self.trading)
         self.accept.setVisible(not self.trading and self.stack.currentIndex()==0 and C.vault.exists() and not pause)
         self.halt.setVisible(self.trading)
-        self.accept.setText('Devam Et  •  Emir kontrolü' if C.lock.exists() else 'Devam Et  •  Gerçek işlem')
+        self.accept.setText('Devam Et  •  Emir kontrolü' if C.lock.exists() else ('Sürekli başlat  •  Gerçek işlem' if self.loopmode.isChecked() else 'Devam Et  •  Gerçek işlem'))
         if self.old:self.notice.setText('Önceki sürüm açık. Bu ekran izleme modunda.')
         elif not self.trading and not C.vault.exists():self.notice.setText('Piyasa izleme   •   Hesap bağlı değil.')
         elif not self.trading and C.lock.exists():self.notice.setText('Takip yeniden denenecek. Yeni alım kapalı.' if self.recheck else 'Önceki emir doğrulanacak. Bu adım yeni alım açmaz.')
@@ -1802,13 +1818,15 @@ class Terminal(QWidget):
         self.lastfailure=None;self.trading=True;self.recovering=track_only or C.lock.exists();self.stop.clear();self.guard();self.testbtn.setEnabled(False);self.stack.widget(2).setEnabled(False)
         n=int(self.orders.currentText());amount=self.amount.currentText();existing=self.recovering;quick=self.netexit.isChecked()
         self.notice.setText('Emir kaydı sorgulanıyor…' if existing else 'Oturum doğrulanıyor…')
+        continuous=self.loopmode.isChecked() and not existing
+        self.titleinfo()
         def run():
             try:
                 keys=C.load_keys(C.vault)
                 if existing:
                     resume(keys,self.bus,self.stop)
                 elif not C.lock.exists():
-                    C.trade(keys,self.stop,TradeBus(self.bus),n,amount,quick=quick)
+                    C.trade(keys,self.stop,TradeBus(self.bus),n,amount,quick=quick,continuous=continuous)
                 else:raise ValueError('Emir kontrolü gerekli')
             except Exception as e:
                 self.bus.put(('tradeerror',friendly(e),0))
@@ -1816,7 +1834,7 @@ class Terminal(QWidget):
             finally:self.bus.put(('done','',0))
         threading.Thread(target=run,daemon=True).start()
     def haltfn(self):
-        self.recheck=0;self.stop.set();self.halt.setEnabled(False);self.notice.setText('Yeni alımlar durdu. Gönderilmiş emirler Binance’te kalır.')
+        self.recheck=0;self.stop.set();self.titleinfo();self.halt.setEnabled(False);self.notice.setText('Yeni alımlar durdu. Gönderilmiş emirler Binance’te kalır.')
     def updateNow(self):
         self.upcard.muted=False
         if self.upcard.active:
@@ -1863,6 +1881,10 @@ class Terminal(QWidget):
                 QApplication.quit()
             return
         if self.pending:
+            if self.trading and not self.recovering and self.loopmode.isChecked():
+                self.updateinfo.setText('Güncelleme hazır • Sürekli oturum bitince uygulanacak.')
+                self.upcard.detail.setText(self.updateinfo.text())
+                return
             if self.old or 'probe' in self.busy or self.key.text() or self.secret.text():
                 self.updateinfo.setText('Güncelleme hazır. Önceki sürüm veya API girişi bekleniyor.')
                 self.upcard.detail.setText(self.updateinfo.text())
@@ -1892,7 +1914,7 @@ class Terminal(QWidget):
                 self.bus.put(('update_progress',progress,0))
             self.launch('update',lambda:(updater.cached(directory) if first else None) or updater.check(directory,notify=notify))
     def titleinfo(self):
-        self.setWindowTitle(updater.BRAND+' '+updater.CURRENT+'   /   Binance Spot Radar'+('   |   Yalnızca takip' if self.recovering else '')+self.orderhint+'    •    '+self.scanstamp)
+        self.setWindowTitle(updater.BRAND+' '+updater.CURRENT+'   /   Binance Spot Radar'+('   |   Yalnızca takip' if self.recovering else '   |   Sürekli' if self.trading and self.loopmode.isChecked() and not self.stop.is_set() else '')+self.orderhint+'    •    '+self.scanstamp)
     def step(self):
         now=time.monotonic()
         deadline=now+.035
@@ -2047,7 +2069,12 @@ class Terminal(QWidget):
             elif kind=='done':
                 if not self.lastfailure:self.foot.setText(self.notice.text())
                 self.nextopen=self.nextsummary=0
-                self.trading=False;self.recovering=False;self.titleinfo();self.stack.widget(2).setEnabled(True);self.testbtn.setEnabled(True);self.guard()
+                self.trading=False;self.recovering=False
+                if self.loopmode.isChecked():
+                    failure=self.lastfailure
+                    self.loopmode.setChecked(False)
+                    self.lastfailure=failure
+                self.titleinfo();self.stack.widget(2).setEnabled(True);self.testbtn.setEnabled(True);self.guard()
         self.clock.setText(time.strftime('%d.%m.%Y    %H:%M:%S'))
         self.updates(now)
         if self.retiring:return

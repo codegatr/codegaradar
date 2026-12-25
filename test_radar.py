@@ -282,6 +282,87 @@ class QuickTests(unittest.TestCase):
                 stop.wait.assert_not_called()
                 api.assert_not_called()
 
+    def run_sequence(self,states,*,halt=False):
+        import core as c,queue,threading
+        from unittest.mock import Mock
+        rows=[(s,1,0,1,.01,'İzle') for s in ('ABCUSDT','XYZUSDT')]
+        stop=Mock(spec=threading.Event)
+        stop.is_set.return_value=False
+        stop.wait.return_value=False
+        bus=queue.Queue()
+        with TemporaryDirectory() as tmp,patch.object(c,'lock',Path(tmp)/'x'),patch.object(c,'log'),patch.object(c,'require_entry'),patch.object(c,'check',return_value=10),patch.object(c,'market_gate',return_value=(True,'')),patch.object(c,'scan',return_value=(30,rows)) as scan,patch.object(c,'ranked_signals',return_value=rows),patch.object(c,'execute') as run,patch.object(c,'status') as status,patch.object(c.time,'sleep'),patch.object(c,'signed') as api:
+            def enter(keys,row,*args,**kwargs):
+                c.lock.touch(exist_ok=False)
+                return row[0],[1,2,3]
+            def result(*args,strict):
+                if not strict:raise ValueError()
+                if halt:stop.is_set.return_value=True
+                state=next(iterator)
+                if isinstance(state,Exception):raise state
+                return state
+            iterator=iter(states)
+            run.side_effect=enter
+            status.side_effect=result
+            c.trade(None,stop,bus,1,'7',continuous=True)
+            api.assert_not_called()
+            self.assertEqual(scan.call_count,run.call_count)
+            self.assertTrue(all(call.args[3]=='7' for call in run.call_args_list))
+            return [call.args[1][0] for call in run.call_args_list],c.lock.exists(),stop.wait.call_count,list(bus.queue)
+
+    def test_continuous_until_stop(self):
+        pairs,locked,waits,events=self.run_sequence(['Hedef']*3+['Stop'])
+        self.assertEqual(pairs,['ABCUSDT','XYZUSDT']*2)
+        self.assertFalse(locked)
+        self.assertEqual(waits,0)
+        self.assertEqual(events[-2][1],'XYZUSDT • Stop')
+
+    def test_continuous_halt(self):
+        self.assertEqual(len(self.run_sequence(['Hedef'],halt=True)[0]),1)
+
+    def test_continuous_uncertain(self):
+        pairs,locked,_,events=self.run_sequence([ValueError('Çıkış durumu')])
+        self.assertEqual(len(pairs),1)
+        self.assertTrue(locked)
+        self.assertEqual(events[-2][0],'error')
+
+    def test_continuous_empty(self):
+        pairs,_,waits,_=self.run_sequence(['Boş','Stop'])
+        self.assertEqual(len(pairs),2)
+        self.assertEqual(waits,1)
+
+    def test_continuous_strict_exit(self):
+        import core as c
+        orders=[dict(symbol='XUSDT',orderId=i+1,orderListId=4,side=side,type=kind,status=state,
+                     executedQty=qty,origQty='1') for i,(side,kind,state,qty) in enumerate([
+            ('BUY','LIMIT','FILLED','1'),('SELL','LIMIT_MAKER','FILLED','1'),('SELL','STOP_LOSS','EXPIRED','0')])]
+        def read(data):
+            with patch.object(c,'signed',side_effect=data):
+                return c.status(None,('XUSDT',[1,2,3]),strict=True)
+        self.assertEqual(read(orders),'Hedef')
+        for change in [dict(status='NEW'),dict(orderListId=8),dict(orderId=1),dict(executedQty='.1'),dict(symbol='YUSDT')]:
+            with self.assertRaises(ValueError):read(orders[:2]+[dict(orders[2],**change)])
+        empty=[dict(x,status='EXPIRED',executedQty='0') for x in orders]
+        self.assertEqual(read(empty),'Boş')
+        with self.assertRaises(ValueError):read(empty[:2]+[dict(empty[2],status='NEW')])
+
+    def test_continuous_ui_is_opt_in(self):
+        import terminal as t,sys
+        app=t.QApplication.instance() or t.QApplication([])
+        with TemporaryDirectory() as tmp,patch.object(t.C,'folder',Path(tmp)),patch.object(t.C,'lock',Path(tmp)/'plan'),patch.object(t.C,'vault',Path(tmp)/'empty'),patch.object(t.C,'legacy',return_value=False),patch.object(sys,'argv',['app','--test']):
+            w=t.Terminal();w.timer.stop()
+            self.assertFalse(w.loopmode.isChecked())
+            w.loopmode.setChecked(True)
+            self.assertFalse(w.orders.isEnabled())
+            self.assertIn('sınırsız',w.maxtext.text())
+            self.assertIn('Sürekli',w.accept.text())
+            w.trading=True;w.testmode=False;w.pending=('file','sig')
+            with patch.object(sys,'frozen',True,create=True),patch.object(t.updater,'launch') as launch:
+                w.updates(100)
+                launch.assert_not_called()
+            w.testmode=True;w.trading=False;w.loopmode.setChecked(False)
+            self.assertTrue(w.orders.isEnabled())
+            w.deleteLater()
+
     def test_exit_variants(self):
         import lab
         book=lab.Quick()
