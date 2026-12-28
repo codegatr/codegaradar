@@ -708,6 +708,34 @@ class WalletTests(unittest.TestCase):
         w.close()
         self.assertIsNone(w.balances)
 
+    def test_windows_update_only_on_certificate_error(self):
+        url='https://api.github.com/repos/'+u.REPO+'/releases/latest'
+        with patch.object(u.sys,'platform','win32'),patch.object(u.urllib.request,'urlopen') as net,patch.object(u,'windows_fetch',return_value=b'ok') as win:
+            net.side_effect=u.urllib.error.URLError(u.ssl.SSLCertVerificationError())
+            self.assertEqual(u.fetch(url,100),b'ok')
+            win.assert_called_once_with(url,100,None)
+            net.side_effect=u.urllib.error.URLError('timeout')
+            with self.assertRaises(u.urllib.error.URLError):u.fetch(url,100)
+            self.assertEqual(win.call_count,1)
+
+    def test_windows_stream_rejects_errors_and_overflow(self):
+        import io
+        url='https://github.com/'+u.REPO+'/releases/download/v1/test'
+        with patch.object(u.subprocess,'Popen') as popen,patch.object(u.subprocess,'CREATE_NO_WINDOW',0,create=True),patch.dict(u.os.environ,{'SystemRoot':'C:/Windows'}):
+            proc=popen.return_value.__enter__.return_value
+            proc.stdout=io.BytesIO(b'12345')
+            with self.assertRaises(ValueError):u.windows_fetch(url,4,None)
+            proc.stdout=io.BytesIO(b'1234')
+            proc.wait.return_value=60
+            with self.assertRaises(OSError):u.windows_fetch(url,4,None)
+            proc.stdout=io.BytesIO(b'1234')
+            proc.wait.return_value=0
+            self.assertEqual(u.windows_fetch(url,4,None),b'1234')
+            cmd=popen.call_args.args[0]
+            self.assertNotIn('--insecure',cmd)
+            self.assertEqual(cmd[cmd.index('--proto-redir')+1],'=https')
+            with self.assertRaises(ValueError):u.windows_fetch('https://github.com.example.org/',4,None)
+
     def test_progress_stream(self):
         import io
         from unittest.mock import Mock

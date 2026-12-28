@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 BRAND = 'CODEGA RADAR - BOT'
-CURRENT = '4.18.0'
+CURRENT = '4.18.1'
 REPO = 'codegatr/codegaradar'
 PUBLIC = '0329d929834de49dc253bdaa7ee505e5d50e2bbb7b3ebd24f501bb8d4e6804ec'
 
@@ -32,9 +33,41 @@ def verify(name, data, sig):
     Ed25519PublicKey.from_public_bytes(bytes.fromhex(PUBLIC)).verify(sig, payload(name,data))
 
 
+def windows_fetch(url,limit,progress):
+    """Use Windows HTTPS validation independently of Python's trust chain."""
+    if not url.startswith(('https://api.github.com/repos/'+REPO+'/',
+                           'https://github.com/'+REPO+'/releases/download/')):
+        raise ValueError('Unexpected release URL')
+    cmd=[str(Path(os.environ['SystemRoot'])/'System32'/'curl.exe'),
+         '-q','--fail','--silent','--location','--proto','=https','--proto-redir','=https',
+         '--max-redirs','5','--connect-timeout','15','--max-time','180',
+         '--max-filesize',str(limit),'--user-agent','CodegaRadarBot/'+CURRENT,url]
+    buf=bytearray()
+    with subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                          creationflags=subprocess.CREATE_NO_WINDOW) as proc:
+        try:
+            while True:
+                part=proc.stdout.read(min(262144,limit+1-len(buf)))
+                if not part:break
+                buf.extend(part)
+                if len(buf)>limit:raise ValueError('Oversized download')
+                if progress:progress(len(buf),0)
+            code=proc.wait(timeout=10)
+            if code or not buf:raise OSError('Windows HTTPS failed',code)
+        finally:
+            if proc.poll() is None:proc.kill()
+    return bytes(buf)
+
+
 def fetch(url, limit, progress=None):
     req = urllib.request.Request(url, headers={'User-Agent':'CodegaRadarBot/'+CURRENT})
-    with urllib.request.urlopen(req, timeout=25) as r:
+    try:
+        response=urllib.request.urlopen(req, timeout=25)
+    except urllib.error.URLError as exc:
+        if sys.platform!='win32' or not isinstance(exc.reason,ssl.SSLCertVerificationError):
+            raise
+        return windows_fetch(url,limit,progress)
+    with response as r:
         if not progress:
             data=r.read(limit+1)
         else:
