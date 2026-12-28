@@ -1316,7 +1316,10 @@ class Terminal(QWidget):
         row(st,label('Tarama',17,T,True),self.scnt,None,btn('Karşılaştır',self.compare,'main'),self.mode)
         self.gate=label('Piyasa filtresi • Veri bekleniyor',12,G,True)
         self.gate.setToolTip('En az 30 strateji paritesi gerekir. Son dört kapanmış 15 dakika aralığında en az %60 yükseliş katılımı aranır. Yalnızca yeni alımları sınırlar.')
-        st.addWidget(self.gate)
+        self.audit=insights.ScanAudit()
+        self.gate.setWordWrap(True)
+        self.gate.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Preferred)
+        row(st,self.gate,btn('Neden?',self.show_audit))
         self.candidates=table(['Parite','Durum','1 sa %','RSI','Hacim ×','Fark %'])
         self.candidates.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents)
         self.candidates.clicked.connect(lambda idx:self.candidate(idx.row(),idx.column()));st.addWidget(self.candidates,1)
@@ -1778,6 +1781,14 @@ class Terminal(QWidget):
         if _ and hasattr(self,'switches'):self.preferences()
     def candidate(self,i,j):
         if self.mode.currentIndex() in (0,1,4):self.choose(self.candidates.symbol(i))
+    def show_audit(self):
+        QMessageBox.information(self,'Tarama özeti',self.gate.text()+'\n\n'+self.audit.report(time.time()))
+
+    def draw_gate(self,record=False):
+        ready,note=self.audit.describe(self.strategy,time.time(),record=record)
+        self.gate.setText(note)
+        self.gate.setStyleSheet('color:'+(A if ready else G))
+
     def paintstrategy(self,*_):
         if not hasattr(self,'candidates'):return
         mode=self.mode.currentIndex();tbl=self.candidates
@@ -2138,6 +2149,7 @@ class Terminal(QWidget):
                 self.nextstrategy=now+(err or int(self.cadence.currentText()))
                 self.strategy=v[1] if v else [];new={x[0] for x in self.strategy if x[5]=='İzle'}
                 self.labcount=len(self.strategy)
+                self.draw_gate(record=True)
                 try:
                     self.lab.scan(C.ranked_signals(self.strategy),int(time.time()*1000))
                     if v:self.launch('replay',lambda rows=self.strategy:lab.replay(rows,C.analyse))
@@ -2237,9 +2249,7 @@ class Terminal(QWidget):
         if now>=self.nextlegacy:
             self.nextlegacy=now+12;self.launch('legacy',C.legacy)
         if now>=self.nextlocal:
-            passed,reason=C.market_gate(self.strategy)
-            self.gate.setText('Piyasa filtresi ≥ %60   •   '+reason)
-            self.gate.setStyleSheet('color:'+(A if passed else G))
+            self.draw_gate()
             self.nextlocal=now+4;previous=self.order;self.orderread();self.orderdisplay()
             if previous!=self.order:
                 self.nextopen=self.nextsummary=0

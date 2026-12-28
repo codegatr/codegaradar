@@ -237,3 +237,48 @@ def exit_pair(plan,ids,orders,observed,now):
         return 'matched','Hedef ve stop planla eşleşiyor'
     except (TypeError,KeyError,ValueError,ArithmeticError):
         return 'unknown','Eksik emir bilgisi • Eşleşme doğrulanamadı'
+
+
+class ScanAudit:
+    """Last valid screen scan per closed candle. Never used for trade decisions."""
+    labels=('Yetersiz parite','Yükseliş oranı düşük','Sinyal yok','Filtre geçti ve sinyal var')
+
+    def __init__(self):
+        self.history={}
+
+    def describe(self,rows,now,*,record=False):
+        slot=int(now//900)
+        passed,reason=C.market_gate(rows,now)
+        n=len(rows)
+        if not n:return False,'Tarama verisi bekleniyor'
+        if not passed and reason.startswith('Mumlar'):
+            return False,'Mumlar doğrulanamadı • Yeni tarama bekleniyor'
+        rising=sum(C.D(r[-1][-1][4])>C.D(r[-1][-5][4]) for r in rows)
+        signals=sum(r[5]=='İzle' for r in rows)
+        needed=(3*n+4)//5
+        if n<30:
+            stage=0
+            note=f'{n}/30 parite • En az {30-n} parite daha gerekli'
+        elif not passed:
+            stage=1
+            note=f'1 sa yükselen {rising}/{n} • %60 için {needed} gerekli'
+        elif not signals:
+            stage=2
+            note='Piyasa uygun • Strateji sinyali yok'
+        else:
+            stage=3
+            note=f'{signals} aday • Emir koşulları ayrıca kontrol edilir'
+        if record:
+            self.history[slot]=stage
+            self.history={t:v for t,v in self.history.items() if slot-96<t<=slot}
+        return stage==3,note
+
+    def report(self,now):
+        slot=int(now//900)
+        stages=[v for t,v in self.history.items() if slot-96<t<=slot]
+        lines=[f'Son 24 saat • {len(stages)}/96 mum gözlendi','']
+        lines.extend(f'{label}    {stages.count(i)}' for i,label in enumerate(self.labels))
+        lines.extend(['','Her 15 dakikalık mum için son geçerli ekran taraması sayılır.',
+                      'Uygulama açıldığından beri gözlenen mumları içerir.',
+                      'İşlem motoru ayrı tarar. Aday sayısı gerçekleşen emir sayısı değildir.'])
+        return '\n'.join(lines)

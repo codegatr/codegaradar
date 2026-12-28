@@ -144,6 +144,10 @@ class Opportunities:
               and proceeds(p,quote)>=p['cost']*NET_FLOOR):
             reason='Süre • net'
             raw=quote
+        elif dynamic and opening is not None and p.pop('exit_next',False):
+            reason='İvme zayıf'
+            raw=opening
+            if open_time is not None:ts=open_time
         elif low<=stop:
             reason='İz stop' if armed else 'Stop'
             raw=min(stop,opening if opening is not None else bid)
@@ -151,6 +155,10 @@ class Opportunities:
             reason='Hedef'
             raw=target
         elif armed and p['down']>=2:
+            if opening is not None:
+                # This signal is only available after the candle has closed.
+                p['exit_next']=True
+                return
             reason='İvme zayıf'
             raw=bid
         else:return

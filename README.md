@@ -2,6 +2,12 @@
 
 Windows için Binance Spot terminali. Piyasa taraması ve mum grafikleri anahtarsız çalışır. Gerçek emir gönderebilir. Kâr garantisi yoktur. İşlem tutarının tamamı kaybedilebilir.
 
+## 4.18.0 • Tarama neden bekliyor?
+
+- Tarama panelinde **Neden?** ile son 24 saatte uygulamanın gözlediği 15 dakikalık mumların dağılımını görün. Aynı mumun son geçerli ekran taraması sayılır. Pencere yeniden açıldığında sayaç sıfırlanır. İşlem motoru ayrıca tarama yapar.
+- Yetersiz parite, düşük yükseliş oranı ve sinyal yokluğu ayrılır. Bir aday bulunması emir gönderildiği anlamına gelmez.
+- Çevrimdışı dinamik çıkış deneyinde kapanışta belirlenen ivme kaybı sonraki mum açılışından fiyatlanır. Canlı emirler ve alım kuralları değişmedi.
+
 ## 4.17.0 • Okunabilir işlem menüleri
 
 - İşlem, Ayarlar ve API sekmelerinde anahtarlar Açık veya Kapalı durumunu metinle gösterir.
@@ -165,7 +171,7 @@ Ayarlar bölümünde **Alım ve satış bildirimleri** varsayılan olarak açık
 
 ## Kullanım
 
-[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.17.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
+[Son kararlı sürümden](https://github.com/codegatr/codegaradar/releases/latest) **CODEGA-RADAR-BOT-Kurulum-4.18.0.exe** dosyasını indirin. Kurulum kişisel Windows hesabınıza uygulamayı, kılavuzu ve seçtiğiniz kısayolları ekler. Windows ayarlarından kaldırmak yerel işlem kaydını ve anahtar kasasını silmez. Uygulama içi güncelleme imzası Windows Authenticode imzasından farklıdır.
 
 - **Emirler → Tüm açık emirler** tüm Spot paritelerindeki emirleri gösterir. Açık emirler her sekmede 15 saniyede bir sorgulanır. Sayaca tıklayarak listeyi açabilirsiniz. Parite geçmişi açıkken 30 saniyede bir yenilenir. Başlıktaki emir sayısının yanında sorgu saati vardır.
 - **Seçili parite geçmişi** grafikteki paritenin son 50 emrini listeler. Dolan, kalan, yüzde, durum ve tetik fiyatını kontrol edin. İptal edilmiş emrin dolmayan kısmı açık emir değildir. Aynı gruptaki bağlı satışlar tek pozisyona ait olabilir.
@@ -190,7 +196,7 @@ Python 3.14 x64 ve temiz bir sanal ortam kullanın.
     python -m unittest -v
     python -m PyInstaller --noconfirm radar.spec
 
-Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.17.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
+Sürüm için updater.py içindeki CURRENT ve radar.spec içindeki EXE adını, version.txt içindeki sürümü birlikte değiştirin. Yayıncı bilgisayarında python sign_release.py dist/CODEGA-RADAR-BOT-4.18.0.exe komutunu yeni sürüm adına uyarlayın. GitHub üzerinde vX.Y.Z etiketiyle CODEGA-RADAR-BOT-X.Y.Z.exe ve CODEGA-RADAR-BOT-X.Y.Z.exe.sig dosyalarını birlikte yayımlayın. Özel imza anahtarı yayıncı bilgisayarında Windows DPAPI ile saklanır. Anahtar kaybı elle yeniden kurulum gerektirir. Fork için kendi anahtarınızı ve depo adresinizi kullanın.
  
 ## Hızlı hareketler
 
@@ -244,3 +250,9 @@ Inno Setup 6.7.3 ve Türkçe dil paketini kullanın. setup.iss sürümünü EXE 
 Arşiv, en az 30 sabit USDT paritesini aynı zamanlardaki 15 dakikalık Binance mum dizilerine eşleyen gzip sıkıştırılmış JSON olmalıdır. İlk 120 mum hazırlık içindir. Sinyaller kapanmış mumlardan üretilir. Son bir saatte paritelerin en az %60’ı yükselmiş olma şartı açık ve kapalı olarak karşılaştırılır (gated=True ve False). Başlangıç 30 USDT, tek pozisyon 7 USDT. Her yönde %0,10 komisyon, %0,05 yarım makas ve %0,05 kayma varsayılır. Ek denemeler kaymayı ikiye katlar veya girişi bir mum geciktirir. Net kapalı işlem sonucu net, açık değer dahil sonuç total sütunundadır.
 
 Bu deney mevcut sanal ani hareket sinyalini kullanır. Canlı stratejinin emir dolumlarını veya tarihsel seçim evrenini yeniden oluşturmaz. Sinyal adedi işlem adedi değildir. Deney canlı ayarları değiştirmez.
+
+## Çevrimdışı çıkış deneyi
+
+    python -B replay.py cikis.csv --exits arsiv.json.gz
+
+Tarama karşılaştırmasıyla aynı arşiv biçimi ve maliyet varsayımları kullanılır. İki sanal portföy de 30 USDT ile başlar ve en çok iki eşzamanlı 7 USDT pozisyon taşır. Sabit hedef ve dinamik çıkış farklı sürelerde pozisyon taşıdığından giriş sayıları farklılaşabilir. Sonuçları toplam tahmini değer değişimi (total) ve mum kapanışlarındaki en yüksek düşüş (dd_pct) ile karşılaştırın. Yeni model seçimi veya canlı geçiş yapılmaz. Önceden incelenen dönemler bağımsız ileri test sayılmaz.

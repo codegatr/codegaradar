@@ -17,6 +17,18 @@ class LedgerTests(unittest.TestCase):
         self.tick(100000,{'A':10},'A')
         self.tick(115000,{'A':10,'B':20},'B')
 
+    def test_momentum_fill_waits_for_next_open(self):
+        self.opened()
+        book=self.sim.books[3]
+        pos=book['pos']['A']
+        pos.update(peak=10.2,bid=10.19,down=1)
+        self.sim.exit(3,book,'A',200000,10.18,10.17,10.19,10.19,open_time=120000)
+        self.assertTrue(pos['exit_next'])
+        self.assertEqual(book['closed'],0)
+        self.sim.exit(3,book,'A',300000,10.4,9.9,10.5,10.0,open_time=200001)
+        self.assertEqual(book['closed'],1)
+        self.assertAlmostEqual(self.sim.events[0][5],10.0*(1-op.SLIP))
+
     def test_missing_quote_freezes_second_entry(self):
         self.opened()
         self.tick(130000,{'B':20})
@@ -300,6 +312,15 @@ class BreadthTests(unittest.TestCase):
         with self.assertRaises(ValueError):list(replay.breadth_audit(data))
         del data['0USDT']
         with self.assertRaises(ValueError):list(replay.breadth_audit(data))
+
+    def test_exit_comparison_same_budget(self):
+        rows=list(replay.breadth_audit(self.fixture(),exits=True))
+        self.assertEqual(len(rows),12)
+        for a,b in zip(rows[::2],rows[1::2]):
+            self.assertEqual((a['model'],b['model']),(op.MODES[1][0],op.MODES[3][0]))
+            self.assertEqual(op.MODES[1][1:3],op.MODES[3][1:3])
+            self.assertEqual(a['gated'],b['gated'])
+            self.assertEqual(a['scenario'],b['scenario'])
 
     def test_paired_when_no_signal_is_excluded(self):
         rows = list(replay.breadth_audit(self.fixture()))

@@ -1,6 +1,6 @@
 ﻿#define AppName "CODEGA RADAR - BOT"
 #ifndef Version
-#define Version "4.17.0"
+#define Version "4.18.0"
 #endif
 #define Program "CODEGA-RADAR-BOT-" + Version + ".exe"
 #ifndef Payload

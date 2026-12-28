@@ -738,6 +738,19 @@ class EntryTests(unittest.TestCase):
         return [(f'X{i}USDT',1,0,0,.1,'İzle',0,0,2,
                  [[0,0,0,0,str(101 if j==4 and i<winners else 100),0,(j+1)*900000-1] for j in range(5)]) for i in range(n)]
 
+    def test_scan_audit_counts_distinct_candles(self):
+        import insights
+        audit=insights.ScanAudit()
+        self.assertIn('3 parite daha',audit.describe(self.rows(22,27),4501,record=True)[1])
+        self.assertIn('19 gerekli',audit.describe(self.rows(18,31),4502,record=True)[1])
+        self.assertEqual(audit.history,{5:1})
+        self.assertTrue(audit.describe(self.rows(18),4503,record=True)[0])
+        self.assertIn('1/96',audit.report(4504))
+        self.assertIn('0/96',audit.report(4504+86400))
+        self.assertFalse(audit.describe(self.rows(18),5401,record=True)[0])
+        self.assertEqual(audit.history,{5:3})
+        self.assertFalse(audit.describe([],5401)[0])
+
     def test_breadth(self):
         import core as c
         for n,w,passed in [(29,29,False),(30,17,False),(30,18,True),(31,18,False),(31,19,True)]:

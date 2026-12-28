@@ -132,7 +132,7 @@ def breadth_frames(data, j):
     return signals, signals if 5*rising >= 3*len(data) else []
 
 
-def breadth_audit(data):
+def breadth_audit(data, *, exits=False):
     """Independent paper portfolios. The only difference is market breadth."""
     size = len(next(iter(data.values()), []))
     if size <= TRAIN[0]:
@@ -146,7 +146,13 @@ def breadth_audit(data):
                                   ('delay',op.SLIP,1)]:
         for gated in (True,False):
             cache = frames[int(gated)]
-            book = replay(data,window,slip,delay=delay,_frames=cache,rotation=True)[0]
+            books = replay(data,window,slip,delay=delay,_frames=cache,rotation=not exits)
+            if exits:
+                for i in (1,3):
+                    yield dict(start_ms=start,bars=size-TRAIN[0],symbols=len(data),
+                               scenario=scenario,gated=gated,**books[i])
+                continue
+            book = books[0]
             yield dict(start_ms=start,bars=size-TRAIN[0],symbols=len(data),
                        scenario=scenario,gated=gated,
                        signals=sum(len(v) for j,v in cache.items() if j+delay<size),
@@ -181,12 +187,12 @@ if __name__ == '__main__':
     import sys
     if len(sys.argv)<3:
         raise SystemExit('python -B replay.py output.csv oldest.json.gz ... newest.json.gz')
-    audit = sys.argv[2]=='--breadth'
+    audit = sys.argv[2] in ('--breadth','--exits')
     if audit:
         if len(sys.argv)!=4:
             raise SystemExit('python -B replay.py output.csv --breadth archive.json.gz')
         with gzip.open(sys.argv[3],'rt',encoding='utf8') as f:
-            records = list(breadth_audit(json.load(f)))
+            records = list(breadth_audit(json.load(f),exits=sys.argv[2]=='--exits'))
     else:
         records = list(evaluate(sys.argv[2:]))
     with Path(sys.argv[1]).open('x',encoding='utf-8-sig',newline='') as f:
