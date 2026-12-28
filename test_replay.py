@@ -269,3 +269,41 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(title,name)
             for filtered,actual in [(False,b),(True,t)]:
                 self.assertEqual(replay.replay(self.data,(120,150),slip,delay=delay,filtered=filtered)[3],actual)
+
+
+class BreadthTests(unittest.TestCase):
+    def fixture(self):
+        data = {}
+        for i in range(30):
+            bars = []
+            for j in range(124):
+                t = (j+100)*replay.BAR
+                price = 101 if j==119 and i<18 else 100
+                bars.append([t,100,101,99,price,0,t+replay.BAR-1,0,
+                             100 if j==119 and i==0 else 30])
+            data[str(i)+'USDT'] = bars
+        return data
+
+    def test_boundary_and_causality(self):
+        data = self.fixture()
+        raw, gated = replay.breadth_frames(data,120)
+        self.assertTrue(raw)
+        self.assertEqual(raw,gated)
+        data['0USDT'][120][4] = 99
+        self.assertEqual((raw,gated),replay.breadth_frames(data,120))
+        data['17USDT'][119][4] = 100
+        self.assertEqual((raw,[]),replay.breadth_frames(data,120))
+
+    def test_reject_missing_and_misaligned(self):
+        data = self.fixture()
+        data['0USDT'][121][0] += 1
+        with self.assertRaises(ValueError):list(replay.breadth_audit(data))
+        del data['0USDT']
+        with self.assertRaises(ValueError):list(replay.breadth_audit(data))
+
+    def test_paired_when_no_signal_is_excluded(self):
+        rows = list(replay.breadth_audit(self.fixture()))
+        self.assertEqual(len(rows),6)
+        for a,b in zip(rows[::2],rows[1::2]):
+            self.assertEqual(a['signals'],1)
+            self.assertEqual(a['total'],b['total'])

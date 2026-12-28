@@ -13,12 +13,12 @@ TRAIN = (120, 2040)
 TEST = (2040, 3000)
 
 
-def validate(data):
+def validate(data, *, expected=TEST[1]):
     if not data:
         raise ValueError('Empty archive')
     first = next(iter(data.values()))[0][0]
     for symbol, bars in data.items():
-        if not symbol.endswith('USDT') or len(bars) != TEST[1]:
+        if not symbol.endswith('USDT') or len(bars) != expected:
             raise ValueError(symbol)
         for j, b in enumerate(bars):
             t = first + j * BAR
@@ -123,6 +123,36 @@ def replay(data, window, slip=op.SLIP, *, delay=0, filtered=False, _frames=None,
     return results
 
 
+def breadth_frames(data, j):
+    """Use only closed bars preceding execution at open j."""
+    if j < TRAIN[0] or len(data) < 30:
+        raise ValueError('Need 30 symbols and 120 warmup bars')
+    rising = sum(float(b[j-1][4]) > float(b[j-5][4]) for b in data.values())
+    signals = candidates(data,j)
+    return signals, signals if 5*rising >= 3*len(data) else []
+
+
+def breadth_audit(data):
+    """Independent paper portfolios. The only difference is market breadth."""
+    size = len(next(iter(data.values()), []))
+    if size <= TRAIN[0]:
+        raise ValueError('Missing scoring window')
+    start = validate(data,expected=size)
+    window = (TRAIN[0],size)
+    frames = ({},{})
+    for j in range(*window):
+        frames[0][j], frames[1][j] = breadth_frames(data,j)
+    for scenario, slip, delay in [('normal',op.SLIP,0),('double',2*op.SLIP,0),
+                                  ('delay',op.SLIP,1)]:
+        for gated in (True,False):
+            cache = frames[int(gated)]
+            book = replay(data,window,slip,delay=delay,_frames=cache,rotation=True)[0]
+            yield dict(start_ms=start,bars=size-TRAIN[0],symbols=len(data),
+                       scenario=scenario,gated=gated,
+                       signals=sum(len(v) for j,v in cache.items() if j+delay<size),
+                       **book)
+
+
 def select(train):
     best = max(train,key=lambda x:x['total'])
     return best['model'] if best['total'] > 0 else 'Nakit'
@@ -151,13 +181,22 @@ if __name__ == '__main__':
     import sys
     if len(sys.argv)<3:
         raise SystemExit('python -B replay.py output.csv oldest.json.gz ... newest.json.gz')
-    records = list(evaluate(sys.argv[2:]))
+    audit = sys.argv[2]=='--breadth'
+    if audit:
+        if len(sys.argv)!=4:
+            raise SystemExit('python -B replay.py output.csv --breadth archive.json.gz')
+        with gzip.open(sys.argv[3],'rt',encoding='utf8') as f:
+            records = list(breadth_audit(json.load(f)))
+    else:
+        records = list(evaluate(sys.argv[2:]))
     with Path(sys.argv[1]).open('x',encoding='utf-8-sig',newline='') as f:
         writer = csv.DictWriter(f,fieldnames=records[0],delimiter=';')
         writer.writeheader()
         for r in records:
             writer.writerow({k:format(v,'.8f').replace('.',',') if isinstance(v,float)
                              else v for k,v in r.items()})
+    if audit:
+        raise SystemExit(0)
     for phase in ('10g','10g x2 kayma','10g gecikme'):
         rows = [r for r in records if r['phase']==phase]
         for model,*_ in op.MODES[:4]:

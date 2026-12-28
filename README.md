@@ -236,3 +236,11 @@ Tasarımda [Hummingbot piyasa verisi belgelerindeki](https://hummingbot.org/stra
 ## Kurulum paketini oluşturma
 
 Inno Setup 6.7.3 ve Türkçe dil paketini kullanın. setup.iss sürümünü EXE ile eşleştirin. Aynı dağıtım klasörüne Kilavuz.txt ve uygulama EXE dosyasını koyun. ISCC.exe /DPayload=C:\dagitim setup.iss komutunda kendi dağıtım dizininizi belirtin. Logo dosyalarını yenilemek için python setup_art.py çalıştırabilirsiniz.
+
+## Çevrimdışı piyasa filtresi karşılaştırması
+
+    python -B replay.py sonuc.csv --breadth arsiv.json.gz
+
+Arşiv, en az 30 sabit USDT paritesini aynı zamanlardaki 15 dakikalık Binance mum dizilerine eşleyen gzip sıkıştırılmış JSON olmalıdır. İlk 120 mum hazırlık içindir. Sinyaller kapanmış mumlardan üretilir. Son bir saatte paritelerin en az %60’ı yükselmiş olma şartı açık ve kapalı olarak karşılaştırılır (gated=True ve False). Başlangıç 30 USDT, tek pozisyon 7 USDT. Her yönde %0,10 komisyon, %0,05 yarım makas ve %0,05 kayma varsayılır. Ek denemeler kaymayı ikiye katlar veya girişi bir mum geciktirir. Net kapalı işlem sonucu net, açık değer dahil sonuç total sütunundadır.
+
+Bu deney mevcut sanal ani hareket sinyalini kullanır. Canlı stratejinin emir dolumlarını veya tarihsel seçim evrenini yeniden oluşturmaz. Sinyal adedi işlem adedi değildir. Deney canlı ayarları değiştirmez.
